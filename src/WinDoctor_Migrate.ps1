@@ -1,13 +1,13 @@
 ﻿<#
 .SYNOPSIS
-    WinDoctor v1.1.0 - 空间搬家中心（Windows 个人库原生搬家 + C 盘大目录原子软链迁移 + 存储感知）
+    WinDoctor v1.1.1 - 空间搬家中心（Windows 个人库原生搬家 + C 盘大目录原子软链迁移 + 存储感知）
 .DESCRIPTION
-    1. [子项 A] Windows 官方个人库原生搬家（下载/文档/桌面/图片/视频/音乐 -> 数据盘，带 OneDrive 冲突检测与一键还原）
-    2. [子项 B] 第三方大目录原子安全软链迁移 (mklink /J)，内置系统/MSIX 雷区黑名单、锁检测与字节复核
+    1. [子项 A] Windows 官方个人库原生搬家（下载/文档/桌面/图片/视频/音乐 -> 数据盘，弹窗打勾自选 + OneDrive 防冲突）
+    2. [子项 B] 第三方大目录原子安全软链迁移 (mklink /J)，弹窗打勾自选，内置系统/MSIX/活跃开发目录黑名单、锁检测与字节复核
     3. [子项 C] 一键开启 Windows 自动「存储感知 (Storage Sense)」+ 打开「新内容默认保存位置」系统设置
 #>
 
-# 绝对禁止联接的系统/MSIX 雷区（防止照片/商店应用报 0x80070057 或破坏系统凭据）
+# 绝对禁止联接的系统/MSIX/活跃运行目录雷区（防止照片/商店应用报 0x80070057 或破坏凭据与开发工具）
 $script:BlockedLocalNames = @(
     'Microsoft','Packages','Google','Programs','Temp','pnpm','Comms',
     'ConnectedDevicesPlatform','D3DSCache','ElevatedDiagnostics','History',
@@ -20,7 +20,10 @@ $script:BlockedHomeNames = @(
     'AppData','Desktop','Documents','Downloads','Favorites','Links','Music',
     'Pictures','Saved Games','Searches','Videos','Contacts','OneDrive',
     'Application Data','Cookies','Local Settings','My Documents','NetHood',
-    'PrintHood','Recent','SendTo','Start Menu','Templates','「开始」菜单'
+    'PrintHood','Recent','SendTo','Start Menu','Templates','「开始」菜单',
+    '.ssh','.gnupg','.config','.local','.gemini','.claude','.paseo',
+    '.agents','.agents-anywhere','.cursor','.windsurf','.codex','.dsh',
+    '.bun','.npm','.nvm','.pyenv','.volta'
 )
 
 $script:KnownFolderDesc = @{
@@ -71,7 +74,7 @@ public class WdShellNotify {
 }
 "@ -ErrorAction SilentlyContinue
 
-function Get-MigratableCandidates([double]$MinGB = 0.3) {
+function Get-MigratableCandidates([double]$MinGB = 0.5) {
     $results = New-Object System.Collections.Generic.List[object]
 
     $roamItem = Get-Item "$env:USERPROFILE\AppData\Roaming" -Force -ErrorAction SilentlyContinue
@@ -90,13 +93,16 @@ function Get-MigratableCandidates([double]$MinGB = 0.3) {
         Get-ChildItem -Path $sr.Base -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object {
             $name = $_.Name
             if ($sr.Blocked -contains $name) { return }
+            if ($name -match '-updater$|Updater$') { return }
             if (($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return }
             $gb = Get-RoboGB $_.FullName
             if ($gb -ge $MinGB) {
                 $desc = if ($script:KnownFolderDesc.ContainsKey($name)) { $script:KnownFolderDesc[$name] } else { '第三方应用数据/缓存' }
-                $risk = if ($name -in @('Docker','Code','Tencent','WeChat Files','xwechat_files','Tencent Files')) { '需先关软件' } else { '推荐安全迁' }
+                $risk = if ($name -in @('Docker','.docker','.vscode','Code','OpenAI','Tencent','WeChat Files','xwechat_files','Tencent Files')) { '需先关软件' }
+                        elseif ($name -like '.*') { '开发/隐藏目录(慎迁)' }
+                        else { '应用缓存(推荐)' }
                 $results.Add([PSCustomObject]@{
-                    Name=$name; FullPath=$_.FullName; RelTarget=(Join-Path $sr.RelPrefix $name); GB=$gb; Desc=$desc; Tag=$risk
+                    Name=$name; FullPath=$_.FullName; RelTarget=(Join-Path $sr.RelPrefix $name); GB=$gb; SizeStr="$gb GB"; Desc=$desc; Tag=$risk
                 })
             }
         }
@@ -112,7 +118,7 @@ function Get-MigratableCandidates([double]$MinGB = 0.3) {
                     $gb = Get-RoboGB $cp
                     if ($gb -ge $MinGB) {
                         $results.Add([PSCustomObject]@{
-                            Name=$chatDir; FullPath=$cp; RelTarget="Documents\$chatDir"; GB=$gb; Desc=$script:KnownFolderDesc[$chatDir]; Tag='需先关微信/QQ'
+                            Name=$chatDir; FullPath=$cp; RelTarget="Documents\$chatDir"; GB=$gb; SizeStr="$gb GB"; Desc=$script:KnownFolderDesc[$chatDir]; Tag='需先关微信/QQ'
                         })
                     }
                 }
@@ -174,28 +180,36 @@ function Invoke-NativeShellFolderMigrator([string]$BackupDir) {
         $gb = if ($onC -and (Test-Path $expanded)) { Get-RoboGB $expanded } else { 0 }
         $status = if (-not $onC) { "已在非C盘 ($expanded)" } elseif ($inOneDrive) { "由OneDrive接管(自动跳过防冲突)" } else { "位于C盘 ($gb GB)" }
         $cands.Add([PSCustomObject]@{
-            Def=$d; RawVal=$raw; CurrentPath=$expanded; OnC=$onC; InOneDrive=$inOneDrive; GB=$gb; Status=$status
+            Def=$d; Label=$d.Label; RawVal=$raw; CurrentPath=$expanded; OnC=$onC; InOneDrive=$inOneDrive; GB=$gb; SizeStr="$gb GB"; Status=$status
         })
     }
 
     Write-Host "`n  当前个人库位置状态：" -ForegroundColor Yellow
-    for ($i = 0; $i -lt $cands.Count; $i++) {
-        $c = $cands[$i]
+    foreach ($c in $cands) {
         $col = if ($c.OnC -and -not $c.InOneDrive) { 'Yellow' } else { 'DarkGray' }
-        Write-Host ("  [{0}] {1,-18} : {2}" -f ($i + 1), $c.Def.Label, $c.Status) -ForegroundColor $col
+        Write-Host ("  - {0,-18} : {1}" -f $c.Label, $c.Status) -ForegroundColor $col
     }
 
-    $sel = Read-Host "`n  输入要搬家到 $targetDrv\Users\$env:USERNAME 的编号（空格分隔如 '1 2'，0 返回）"
-    if ($sel -eq '0' -or [string]::IsNullOrWhiteSpace($sel)) { return }
-    $indices = $sel -split '[\s,]+' | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ }
+    $movable = @($cands | Where-Object { $_.OnC -and -not $_.InOneDrive })
+    if ($movable.Count -eq 0) {
+        Write-Host "`n  [无需搬家] 所有可迁移个人库已在非 C 盘（或受 OneDrive 托管已自动保护）。" -ForegroundColor Green
+        return
+    }
+
+    $picked = Show-CheckPicker -Title "WinDoctor 个人库原生搬家 -> $targetDrv\Users\$env:USERNAME" `
+        -Subtitle "请自行打勾要迁到 $targetDrv 的个人库（默认全不勾，搬家前自动备份注册表并生成一键还原脚本）：" `
+        -Items $movable `
+        -Columns @(
+            @{ Header='个人库';   Prop='Label';       Width=180 },
+            @{ Header='当前体积'; Prop='SizeStr';     Width=95  },
+            @{ Header='当前路径'; Prop='CurrentPath'; Width=520 }
+        ) `
+        -ConfirmText '开始原生搬家'
+    if (-not $picked -or $picked.Count -eq 0) { return }
 
     reg export "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" (Join-Path $BackupDir 'user_shell_folders_before.reg') /y | Out-Null
 
-    foreach ($idx in $indices) {
-        if ($idx -lt 1 -or $idx -gt $cands.Count) { continue }
-        $c = $cands[$idx - 1]
-        if (-not $c.OnC) { Write-Host "  [跳过] $($c.Def.Label) 已经在非 C 盘了。" -ForegroundColor Gray; continue }
-        if ($c.InOneDrive) { Write-Host "  [保护跳过] $($c.Def.Label) 当前由 OneDrive 同步管理，请勿强改注册表以免同步冲突。" -ForegroundColor Yellow; continue }
+    foreach ($c in $picked) {
 
         $src = $c.CurrentPath
         $dst = "$targetDrv\Users\$env:USERNAME\$($c.Def.Folder)"
@@ -245,32 +259,30 @@ function Invoke-AtomicJunctionSubMenu([string]$BackupDir) {
     $targetDrv = Select-TargetDataDrive
     if (-not $targetDrv) { return }
 
-    Write-Host "  正在扫描 C 盘用户目录与 AppData 中 >= 0.3 GB 的可安全迁移大户（自动屏蔽系统/MSIX 雷区）..." -ForegroundColor Gray
-    $cands = Get-MigratableCandidates -MinGB 0.3
+    Write-Host "  正在扫描 C 盘用户目录与 AppData 中 >= 0.5 GB 的大目录（自动屏蔽系统/MSIX/活跃工具雷区）..." -ForegroundColor Gray
+    $cands = Get-MigratableCandidates -MinGB 0.5
     if ($cands.Count -eq 0) {
-        Write-Host "  [很干净] 未发现 >= 0.3 GB 且适合软链迁出的 C 盘大目录！" -ForegroundColor Green
+        Write-Host "  [很干净] 未发现 >= 0.5 GB 且适合软链迁出的 C 盘大目录！" -ForegroundColor Green
         return
     }
 
-    Write-Host "`n  扫描到以下可安全迁移大户（按体积降序）：" -ForegroundColor Yellow
-    $totalGB = [math]::Round(($cands | Measure-Object GB -Sum).Sum, 2)
-    for ($i = 0; $i -lt $cands.Count; $i++) {
-        $c = $cands[$i]
-        Write-Host ("  [{0,2}] {1,6} GB | [{2}] {3}  ({4})" -f ($i + 1), $c.GB, $c.Tag, $c.FullPath, $c.Desc) -ForegroundColor $(if($c.GB -ge 2.0){'Yellow'}else{'White'})
-    }
-    Write-Host ("  >>> 以上候选合计可腾出约: {0} GB" -f $totalGB) -ForegroundColor Cyan
-
-    Write-Host "`n  ⚠️ 迁移前请先彻底退出对应软件；若文件正被占用，引擎会自动安全跳过绝不丢数据。" -ForegroundColor Yellow
-    $sel = Read-Host "  请输入要迁移的编号（空格分隔，或 all 全选，0 返回）"
-    if ($sel -eq '0' -or [string]::IsNullOrWhiteSpace($sel)) { return }
-    $indices = if ($sel.Trim() -ieq 'all') { 1..$cands.Count } else { $sel -split '[\s,]+' | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ } }
+    $picked = Show-CheckPicker -Title "WinDoctor C 盘大目录软链迁移 -> $targetDrv\WinDoctor_Migrated" `
+        -Subtitle "默认全不勾，请自行打勾要迁出的目录（迁移前请先退出对应软件；文件被占用会自动安全跳过，每个目录均生成专属还原脚本）：" `
+        -Items $cands `
+        -Columns @(
+            @{ Header='分类提示'; Prop='Tag';      Width=140 },
+            @{ Header='体积';     Prop='SizeStr';  Width=85  },
+            @{ Header='目录名';   Prop='Name';     Width=160 },
+            @{ Header='说明';     Prop='Desc';     Width=200 },
+            @{ Header='完整路径'; Prop='FullPath'; Width=260 }
+        ) `
+        -ConfirmText '开始原子迁移'
+    if (-not $picked -or $picked.Count -eq 0) { return }
 
     $cBefore = [math]::Round((Get-Volume -DriveLetter C).SizeRemaining / 1GB, 2)
     $migratedCount = 0
 
-    foreach ($idx in $indices) {
-        if ($idx -lt 1 -or $idx -gt $cands.Count) { continue }
-        $item = $cands[$idx - 1]
+    foreach ($item in $picked) {
         $src = $item.FullPath; $leaf = Split-Path $src -Leaf
         $dst = Join-Path "$targetDrv\WinDoctor_Migrated" $item.RelTarget
 
@@ -370,7 +382,7 @@ function Invoke-SmartJunctionMigrator([string]$BackupDir) {
     while ($true) {
         Write-Host "`n================ [M] C 盘空间搬家中心（把大户与未来文件迁去其他盘） ================" -ForegroundColor Magenta
         Write-Host "  [a] Windows 个人库官方原生搬家（下载 / 文档 / 桌面 / 图片 / 视频 / 音乐 -> 推荐小白必做！）" -ForegroundColor Green
-        Write-Host "  [b] 第三方大目录原子软链迁移（微信/QQ/剪映/游戏/缓存等 >=0.3 GB -> mklink /J）" -ForegroundColor Yellow
+        Write-Host "  [b] 第三方大目录原子软链迁移（弹窗打勾自选，>=0.5 GB -> mklink /J）" -ForegroundColor Yellow
         Write-Host "  [c] 开启 Windows 自动「存储感知」+ 打开「新内容默认保存位置」系统设置" -ForegroundColor Cyan
         Write-Host "  [0] 返回主菜单"
         Write-Host "=====================================================================================" -ForegroundColor Magenta

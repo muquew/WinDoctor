@@ -3,6 +3,17 @@
 All notable changes to **WinDoctor** will be documented in this file.  
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-30
+### Added
+- **原生弹窗复选框自选清单 (`Show-CheckPicker`)**：零第三方依赖，所有列表型操作（`[M] -> [a]` 个人库原生搬家、`[M] -> [b]` 大目录软链迁移、`[2]` 精细清理与旧驱动包、`[3]` 自启/任务/UWP/服务、`[6]` 右键菜单扩展）全部升级为**可视化打勾选择窗口**（支持「仅选推荐项 / 全选 / 全不选 / 实时计数」，无桌面环境自动平滑回退终端输入）。工具只给分类建议，最终全由用户打勾决定。
+- **HTML 报告与终端新增「参考信息 (`INFO`)」蓝色分级（0 扣分）**：将电池物理老化、多软件并发时的瞬时高内存占用、C 盘健康状态下的日常新缓存与一般性扩展提醒从告警中分离，不再虚警扣分。
+
+### Changed
+- **大幅降低误报与过度激进判定**：
+  - 系统事件日志聚焦 **近 7 天严重/错误事件 (Level 1-2)**，自动过滤 Intel 无线网卡 `Netwtw*` 6062/5005/7021 等正常提示日志。
+  - `[1]` 一键无风险优化不再自动清理 `uv / pnpm / npm / pip` 等开发缓存（移至 `[2]` 弹窗由用户按需勾选），并将有道词典、钉钉、飞书等日常工具从自动「建议停用」调整为「需确认」。
+  - 空间搬家中心默认屏蔽 `.gemini / .claude / .paseo / .local / .ssh / .gnupg / .config / .agents* / .cursor` 等活跃开发与 AI 运行目录，扫描阈值调整为 `>= 0.5 GB`，默认全不勾选交由用户自主打勾。
+
 ## [1.1.0] - 2026-12-30
 ### Added
 - **全新升级可视化 HTML 报告 (`[H]`)**：SVG 环形健康评分仪表盘、一键明暗主题切换、顶栏锚点导航、一键导出 PDF (`@media print`)、自启/服务分类筛选器、以及浏览器快捷键一键复制按钮。

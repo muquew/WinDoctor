@@ -25,7 +25,7 @@ flowchart LR
 
 直接 `Move-Item` 或未校验就删原目录极易造成数据损坏。WinDoctor 采用 4 阶段原子流水线：
 
-1. **硬编码雷区黑名单**：强制屏蔽 `AppData\Roaming`、`Local\Microsoft`、`Local\Packages`、`Local\Google`、`Local\Programs`、`Roaming\Microsoft` 等系统与 MSIX 沙箱目录，避免破坏 DPAPI 凭据或触发 Windows 11「照片 / 小组件」`0x80070057` (`E_INVALIDARG`) 报错。
+1. **硬编码雷区黑名单**：强制屏蔽 `AppData\Roaming`、`Local\Microsoft`、`Local\Packages`、`Local\Google`、`Local\Programs`、`Roaming\Microsoft` 等系统与 MSIX 沙箱目录，同时屏蔽 `.ssh`、`.gnupg`、`.config`、`.local`、`.gemini`、`.claude`、`.paseo`、`.agents*`、`.cursor` 等活跃开发与 AI 运行目录，避免破坏凭据、触发 Windows 11「照片 / 小组件」`0x80070057` 报错或误迁正在运行的开发工具。所有迁移列表均通过弹窗打勾由用户自主选择（默认全不勾）。
 2. **前置空间与锁文件预检**：
    - 检查目标 NTFS 分区剩余空间至少为 `源目录体积 + 3 GB`。
    - 在复制任何数据前，先执行瞬时改名测试（`Rename-Item` → `.__wd_locktest` → 改回原名）。只要有进程占用其中任一文件，立刻无副作用跳过。

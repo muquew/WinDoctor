@@ -1,16 +1,16 @@
 ﻿<#
 .SYNOPSIS
-    WinDoctor v1.0.0 - 自适应 Windows 10/11 智能体检、安全性能优化与 C 盘空间搬家工具
+    WinDoctor v1.1.1 - 自适应 Windows 10/11 智能体检、安全性能优化与 C 盘空间搬家工具
 .DESCRIPTION
     零依赖、全可逆、无需 AI 辅助，独立适配任意台式机/笔记本/游戏/办公/开发电脑：
     [8 大完整诊断维度]
-      1. 硬件/显示/电源：台式机/笔记本/AMD X3D、内存与压缩、显卡驱动年龄、物理高刷屏误跑 60Hz、电源计划纠偏、电池与防书包发烫
-      2. 存储与系统日志：SSD SMART、TRIM、近 14 天蓝屏/显卡 TDR/WHEA/Wi-Fi LSO/USB 耗电/磁盘报错
-      3. 网络全链路体检：有线百兆降速检测、Wi-Fi 频段与驱动年龄、DNS 响应对比(防误伤代理)、网关/外网延迟
+      1. 硬件/显示/电源：台式机/笔记本/AMD X3D、内存通道拓扑、CPU温度与30天降频、显卡驱动年龄、物理高刷屏误跑60Hz、电池健康与防书包发烫
+      2. 存储与系统日志：SSD SMART、TRIM、近 7 天严重/错误日志 (Level 1-2，自动过滤正常提示噪音)
+      3. 网络全链路体检：有线百兆降速检测、Wi-Fi 频段与驱动年龄、DNS 响应对比(防误伤代理)、4秒下载测速与 Bufferbloat 实测
       4. 浏览器深度体检：Edge/Chrome 内存分项(总占用/扩展)、Service Worker 膨胀、已装扩展数与纯缓存
       5. 输入与卡顿源：音频/叠加层钩子冲突(Nahimic/Overwolf 等)、外接键鼠 USB 断电、右键冗余扩展
-      6. 自启/任务/第三方服务：动态扫描全部第三方开机项与常驻服务，智能分【建议停用 / 需确认 / 保留】三档
-      7. C 盘容量与空间搬家：纯垃圾汇总 + 空间搬家中心 (Windows 个人库原生搬家 / 原子 mklink /J / 存储感知)
+      6. 自启/任务/UWP/第三方服务：动态扫描全部开机项与常驻服务，智能分类【建议停用 / 需确认 / 保留】，支持弹窗打勾自选
+      7. C 盘容量与空间搬家：纯垃圾汇总 + 空间搬家中心 (Windows 个人库原生搬家 / 原子 mklink /J / 存储感知，全程弹窗打勾自选)
       8. 安全底线与系统暗病：Defender 实时保护/整盘排除漏洞、Roaming 整目录联接 (0x80070057)、SFC 完整性修复
     [量化对比 & 全可逆]
       首次体检自动留底基线，优化后按 [9] 生成「优化前 vs 优化后」数值对比 + 可视化 HTML 报告；按 [R] 内置一键还原。
@@ -20,7 +20,7 @@ param(
     [switch]$Version
 )
 
-$script:AppVersion = '1.1.0'
+$script:AppVersion = '1.1.1'
 if ($Version) {
     Write-Output "WinDoctor v$($script:AppVersion)"
     exit 0
@@ -140,10 +140,191 @@ public class WdDisplay4 {
 }
 "@ -ErrorAction SilentlyContinue
 
+function Show-CheckPicker {
+    param(
+        [string]$Title = 'WinDoctor 勾选清单',
+        [string]$Subtitle = '请勾选需要处理的项目，点击右下角「确认执行」继续（不勾选或取消则不做任何改动）：',
+        [array]$Items,
+        [array]$Columns,
+        [scriptblock]$PreCheckScript = $null,
+        [string]$ConfirmText = '确认执行'
+    )
+    if (-not $Items -or $Items.Count -eq 0) { return @() }
+
+    # 优先弹出原生 Windows 复选框列表窗口（零第三方依赖），无桌面环境自动回退终端编号输入
+    $canGui = [Environment]::UserInteractive
+    if ($canGui) {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+            Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+            [System.Windows.Forms.Application]::EnableVisualStyles()
+
+            $form = New-Object System.Windows.Forms.Form
+            $form.Text = $Title
+            $form.Size = New-Object System.Drawing.Size(880, 560)
+            $form.MinimumSize = New-Object System.Drawing.Size(680, 420)
+            $form.StartPosition = 'CenterScreen'
+            $form.TopMost = $true
+            $form.Font = New-Object System.Drawing.Font('Microsoft YaHei UI', 9.5)
+            $form.BackColor = [System.Drawing.Color]::FromArgb(248, 250, 252)
+
+            $lbl = New-Object System.Windows.Forms.Label
+            $lbl.Text = $Subtitle
+            $lbl.Dock = 'Top'
+            $lbl.Height = 46
+            $lbl.Padding = New-Object System.Windows.Forms.Padding(14, 12, 14, 6)
+            $lbl.ForeColor = [System.Drawing.Color]::FromArgb(30, 41, 59)
+
+            $lv = New-Object System.Windows.Forms.ListView
+            $lv.Dock = 'Fill'
+            $lv.View = 'Details'
+            $lv.CheckBoxes = $true
+            $lv.FullRowSelect = $true
+            $lv.GridLines = $true
+            $lv.BackColor = [System.Drawing.Color]::White
+            $lv.BorderStyle = 'FixedSingle'
+
+            foreach ($col in $Columns) {
+                $ch = New-Object System.Windows.Forms.ColumnHeader
+                $ch.Text = $col.Header
+                $ch.Width = $col.Width
+                $lv.Columns.Add($ch) | Out-Null
+            }
+
+            for ($i = 0; $i -lt $Items.Count; $i++) {
+                $it = $Items[$i]
+                $firstVal = [string]$it.($Columns[0].Prop)
+                $lvi = New-Object System.Windows.Forms.ListViewItem($firstVal)
+                for ($c = 1; $c -lt $Columns.Count; $c++) {
+                    $v = [string]$it.($Columns[$c].Prop)
+                    $lvi.SubItems.Add($v) | Out-Null
+                }
+                $lvi.Tag = $it
+                if ($PreCheckScript) {
+                    $lvi.Checked = [bool](& $PreCheckScript $it)
+                }
+                # 轻度视觉色标：建议停用淡红提示、保留淡灰、慎迁淡黄
+                if ($firstVal -eq '建议停用') { $lvi.BackColor = [System.Drawing.Color]::FromArgb(254, 242, 242) }
+                elseif ($firstVal -eq '保留') { $lvi.ForeColor = [System.Drawing.Color]::FromArgb(120, 130, 145) }
+                elseif ($firstVal -match '慎迁|按需') { $lvi.BackColor = [System.Drawing.Color]::FromArgb(255, 251, 235) }
+                $lv.Items.Add($lvi) | Out-Null
+            }
+
+            $listWrap = New-Object System.Windows.Forms.Panel
+            $listWrap.Dock = 'Fill'
+            $listWrap.Padding = New-Object System.Windows.Forms.Padding(14, 0, 14, 10)
+            $listWrap.Controls.Add($lv)
+
+            $bar = New-Object System.Windows.Forms.Panel
+            $bar.Dock = 'Bottom'
+            $bar.Height = 56
+            $bar.Padding = New-Object System.Windows.Forms.Padding(14, 10, 14, 10)
+            $bar.BackColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
+
+            $btnOk = New-Object System.Windows.Forms.Button
+            $btnOk.Width = 170; $btnOk.Height = 34
+            $btnOk.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+            $btnOk.ForeColor = [System.Drawing.Color]::White
+            $btnOk.FlatStyle = 'Flat'
+            $btnOk.FlatAppearance.BorderSize = 0
+            $btnOk.Anchor = 'Right,Bottom'
+            $btnOk.Location = New-Object System.Drawing.Point(575, 11)
+
+            $btnCancel = New-Object System.Windows.Forms.Button
+            $btnCancel.Text = '取消'
+            $btnCancel.Width = 90; $btnCancel.Height = 34
+            $btnCancel.BackColor = [System.Drawing.Color]::White
+            $btnCancel.FlatStyle = 'Flat'
+            $btnCancel.Anchor = 'Right,Bottom'
+            $btnCancel.Location = New-Object System.Drawing.Point(756, 11)
+
+            $updateCnt = {
+                $cnt = $lv.CheckedItems.Count
+                $btnOk.Text = "$ConfirmText (已选 $cnt 项)"
+            }
+            & $updateCnt
+            $lv.Add_ItemChecked({ & $updateCnt })
+
+            $x = 14
+            if ($PreCheckScript) {
+                $btnRec = New-Object System.Windows.Forms.Button
+                $btnRec.Text = '仅选推荐项'
+                $btnRec.Width = 104; $btnRec.Height = 32
+                $btnRec.BackColor = [System.Drawing.Color]::White
+                $btnRec.FlatStyle = 'Flat'
+                $btnRec.Location = New-Object System.Drawing.Point($x, 12)
+                $btnRec.Add_Click({
+                    foreach ($row in $lv.Items) { $row.Checked = [bool](& $PreCheckScript $row.Tag) }
+                    & $updateCnt
+                })
+                $bar.Controls.Add($btnRec)
+                $x += 114
+            }
+
+            $btnAll = New-Object System.Windows.Forms.Button
+            $btnAll.Text = '全选'
+            $btnAll.Width = 74; $btnAll.Height = 32
+            $btnAll.BackColor = [System.Drawing.Color]::White
+            $btnAll.FlatStyle = 'Flat'
+            $btnAll.Location = New-Object System.Drawing.Point($x, 12)
+            $btnAll.Add_Click({ foreach ($row in $lv.Items) { $row.Checked = $true }; & $updateCnt })
+            $bar.Controls.Add($btnAll)
+            $x += 84
+
+            $btnNone = New-Object System.Windows.Forms.Button
+            $btnNone.Text = '全不选'
+            $btnNone.Width = 78; $btnNone.Height = 32
+            $btnNone.BackColor = [System.Drawing.Color]::White
+            $btnNone.FlatStyle = 'Flat'
+            $btnNone.Location = New-Object System.Drawing.Point($x, 12)
+            $btnNone.Add_Click({ foreach ($row in $lv.Items) { $row.Checked = $false }; & $updateCnt })
+            $bar.Controls.Add($btnNone)
+
+            $btnOk.Add_Click({ $form.DialogResult = [System.Windows.Forms.DialogResult]::OK; $form.Close() })
+            $btnCancel.Add_Click({ $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $form.Close() })
+            $bar.Controls.AddRange(@($btnOk, $btnCancel))
+
+            $form.Controls.Add($listWrap)
+            $form.Controls.Add($lbl)
+            $form.Controls.Add($bar)
+            $form.AcceptButton = $btnOk
+            $form.CancelButton = $btnCancel
+            $form.Add_Shown({ $form.Activate() })
+
+            Write-Host "  >>> 已弹出勾选窗口 [$Title]，请在弹窗中打勾并点击「$ConfirmText」..." -ForegroundColor Cyan
+            $res = $form.ShowDialog()
+            if ($res -ne [System.Windows.Forms.DialogResult]::OK) {
+                $form.Dispose()
+                Write-Host "  [已取消] 未执行任何改动。" -ForegroundColor Gray
+                return $null
+            }
+            $picked = @($lv.CheckedItems | ForEach-Object { $_.Tag })
+            $form.Dispose()
+            return $picked
+        } catch {
+            # 若环境不支持图形窗体，平滑回退终端编号模式
+        }
+    }
+
+    Write-Host "`n  $Title" -ForegroundColor Cyan
+    for ($i = 0; $i -lt $Items.Count; $i++) {
+        $vals = ($Columns | ForEach-Object { [string]$Items[$i].($_.Prop) }) -join ' | '
+        Write-Host ("  [{0,2}] {1}" -f ($i + 1), $vals)
+    }
+    $sel = Read-Host "  请输入编号（空格分隔，all 全选，0 返回）"
+    if ($sel -eq '0' -or [string]::IsNullOrWhiteSpace($sel)) { return $null }
+    if ($sel.Trim() -ieq 'all') { return @($Items) }
+    $out = @()
+    foreach ($tk in ($sel -split '[\s,]+')) {
+        if ($tk -match '^\d+$') { $ix = [int]$tk; if ($ix -ge 1 -and $ix -le $Items.Count) { $out += $Items[$ix - 1] } }
+    }
+    return $out
+}
+
 function Classify-StartupItem([string]$Name, [string]$Cmd) {
     $text = "$Name $Cmd"
     if ($text -match 'SecurityHealth|Windows Defender|RtkAud|Realtek|Waves|Dolby|SynTP|ELAN|ETDCtrl|igfx|nvbackend|Radeon|AMD|Everything|Input|IME|ctfmon|Huawei\\PCManager|Lenovo|Dell|HP\\|Asus') { return '保留' }
-    if ($text -match 'Quark|BaiduYun|BaiduNetdisk|YunDetect|MicrosoftEdgeAutoLaunch|Thunder|Xunlei|iQIYI|QQLive|TencentVideo|Youku|Bilibili|CloudMusic|QQMusic|Kugou|Kuwo|WPS|Kingsoft|AdobeGC|AdobeAAM|CCXProcess|Creative Cloud|OneDrive|Teams|PowerAutomate|Spotify|EpicGames|Battle\.net|WeGame|Origin|EA Desktop|Uplay|GOG|Sogou.*Update|2345|360|Ludashi|YoudaoDict|DingTalk|Feishu|Lark|Aliyun|Pinduoduo|Taobao|Weibo|Sunlogin|ToDesk|AnyDesk') { return '建议停用' }
+    if ($text -match 'Quark|BaiduYun|BaiduNetdisk|YunDetect|MicrosoftEdgeAutoLaunch|Thunder|Xunlei|iQIYI|QQLive|TencentVideo|Youku|Bilibili|CloudMusic|QQMusic|Kugou|Kuwo|WPS|Kingsoft|AdobeGC|AdobeAAM|CCXProcess|Creative Cloud|OneDrive|Teams|PowerAutomate|Spotify|EpicGames|Battle\.net|WeGame|Origin|EA Desktop|Uplay|GOG|Sogou.*Update|2345|360|Ludashi|Aliyun|Pinduoduo|Taobao|Weibo|Sunlogin|ToDesk|AnyDesk') { return '建议停用' }
     return '需确认'
 }
 
@@ -197,8 +378,8 @@ function Export-VisualHtmlReport($St, $Base) {
         '<div class="alert ok"><span class="dot"></span><div><b>全部 8 大维度体检过关</b><p>当前硬件、磁盘、网络、安全与后台状态均很健康，无需折腾。</p></div></div>'
     } else {
         ($St.Findings | ForEach-Object {
-            $cls = if ($_.Level -eq 'RED') { 'bad' } else { 'warn' }
-            $lbl = if ($_.Level -eq 'RED') { '高优先级' } else { '优化建议' }
+            $cls = if ($_.Level -eq 'RED') { 'bad' } elseif ($_.Level -eq 'INFO') { 'info' } else { 'warn' }
+            $lbl = if ($_.Level -eq 'RED') { '高优先级' } elseif ($_.Level -eq 'INFO') { '参考信息（不扣分）' } else { '优化建议' }
             "<div class='alert $cls'><span class='dot'></span><div><b>$lbl</b><p>$(Esc-Html $_.Msg)</p></div></div>"
         }) -join "`n"
     }
@@ -209,19 +390,22 @@ function Export-VisualHtmlReport($St, $Base) {
         "<div class='bar-row'><div class='bar-head'><span><b>$($_.Letter): 盘</b> · 剩余 $($_.FreeGB) GB / 共 $($_.TotalGB) GB</span><span class='mono'>$($_.FreePct)% 可用</span></div><div class='bar-track'><div class='bar-fill' style='width:${usedPct}%;background:$barCol'></div></div></div>"
     }) -join "`n"
 
-    $cleanRows = if ($St.CleanList.Count -gt 0) { ($St.CleanList | ForEach-Object { "<tr><td>$(Esc-Html $_.Name)</td><td class='num'>$($_.GB) GB</td><td><span class='badge ok'>安全可清</span></td></tr>" }) -join "`n" } else { '<tr><td colspan="3" class="muted">C 盘纯垃圾极少</td></tr>' }
+    $cleanRows = if ($St.CleanList.Count -gt 0) { ($St.CleanList | ForEach-Object {
+        $cb = if ($_.Mode -eq 'DevCache') { "<span class='badge warn'>开发缓存(按需)</span>" } else { "<span class='badge ok'>安全可清</span>" }
+        "<tr><td>$(Esc-Html $_.Name)</td><td class='num'>$($_.GB) GB</td><td>$cb</td></tr>"
+    }) -join "`n" } else { '<tr><td colspan="3" class="muted">C 盘纯垃圾极少</td></tr>' }
     if ($St.OldDriverPacks -and $St.OldDriverPacks.Count -gt 0) {
         $cleanRows += "`n<tr><td>DriverStore 已被新版取代的旧驱动包 ($($St.OldDriverPacks.Count) 个)</td><td class='num'>菜单 [2] 可选</td><td><span class='badge warn'>按需瘦身</span></td></tr>"
     }
 
-    $migRows = if ($St.MigCandidates.Count -gt 0) { ($St.MigCandidates | Select-Object -First 15 | ForEach-Object { "<tr><td><b>$(Esc-Html $_.Name)</b><br><small>$(Esc-Html $_.FullPath)</small></td><td>$(Esc-Html $_.Desc)</td><td class='num'>$($_.GB) GB</td><td><span class='badge warn'>$(Esc-Html $_.Tag)</span></td></tr>" }) -join "`n" } else { '<tr><td colspan="4" class="muted">未检出 >= 0.3 GB 的可迁大目录</td></tr>' }
+    $migRows = if ($St.MigCandidates.Count -gt 0) { ($St.MigCandidates | Select-Object -First 15 | ForEach-Object { "<tr><td><b>$(Esc-Html $_.Name)</b><br><small>$(Esc-Html $_.FullPath)</small></td><td>$(Esc-Html $_.Desc)</td><td class='num'>$($_.GB) GB</td><td><span class='badge warn'>$(Esc-Html $_.Tag)</span></td></tr>" }) -join "`n" } else { '<tr><td colspan="4" class="muted">未检出 >= 0.5 GB 的可迁大目录</td></tr>' }
 
     $startRows = if ($St.AllControlItems.Count -gt 0) { ($St.AllControlItems | Sort-Object @{E={if($_.Category -eq '建议停用'){0}elseif($_.Category -eq '需确认'){1}else{2}}} | ForEach-Object {
         $b = if ($_.Category -eq '建议停用') { 'bad' } elseif ($_.Category -eq '保留') { 'ok' } else { 'warn' }
         "<tr data-cat='$($_.Category)'><td><b>$(Esc-Html $_.Name)</b></td><td><span class='pill-type'>$($_.Type)</span></td><td><span class='badge $b'>$($_.Category)</span></td></tr>"
     }) -join "`n" } else { '<tr><td colspan="3" class="muted">无第三方常驻项</td></tr>' }
 
-    $errRows = if ($St.SysErrors.Count -gt 0) { ($St.SysErrors | ForEach-Object { "<tr><td><b>$(Esc-Html $_.Provider)</b></td><td class='mono'>ID $($_.Id)</td><td class='num'>$($_.Count) 次</td><td class='mono'>$($_.Latest)</td></tr>" }) -join "`n" } else { '<tr><td colspan="4" class="muted">近 14 天无硬件 / 显卡 / 驱动 / 蓝屏关键报错</td></tr>' }
+    $errRows = if ($St.SysErrors.Count -gt 0) { ($St.SysErrors | ForEach-Object { "<tr><td><b>$(Esc-Html $_.Provider)</b></td><td class='mono'>ID $($_.Id)</td><td class='num'>$($_.Count) 次</td><td class='mono'>$($_.Latest)</td></tr>" }) -join "`n" } else { '<tr><td colspan="4" class="muted">近 7 天无硬件 / 显卡 / 驱动 / 蓝屏严重错误 (Level 1-2)</td></tr>' }
 
     $browserRows = if ($St.BrowserAudit.Count -gt 0) { ($St.BrowserAudit | ForEach-Object { "<tr><td><b>$($_.Name)</b></td><td>$($_.Procs) 进程 · 总 <b>$($_.TotalMB) MB</b>（扩展 $($_.ExtMB) MB）</td><td>缓存 $($_.CacheMB) MB · SW $($_.SwMB) MB</td><td class='num'>$($_.ExtCount) 个</td></tr>" }) -join "`n" } else { '<tr><td colspan="4" class="muted">未检测到 Edge / Chrome</td></tr>' }
 
@@ -299,6 +483,7 @@ function Export-VisualHtmlReport($St, $Base) {
   .alert p { margin: 2px 0 0; font-size: 13.5px; }
   .alert.bad { background: var(--bad-bg); border-color: var(--bad-bd); } .alert.bad .dot { background: var(--bad); } .alert.bad b { color: var(--bad); }
   .alert.warn { background: var(--warn-bg); border-color: var(--warn-bd); } .alert.warn .dot { background: var(--warn); } .alert.warn b { color: var(--warn); }
+  .alert.info { background: var(--accent-soft); border-color: var(--border); } .alert.info .dot { background: var(--accent); } .alert.info b { color: var(--accent); }
   .alert.ok { background: var(--ok-bg); border-color: var(--ok-bd); } .alert.ok .dot { background: var(--ok); } .alert.ok b { color: var(--ok); }
   .bar-row { margin-bottom: 14px; } .bar-row:last-child { margin-bottom: 0; }
   .bar-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; }
@@ -403,7 +588,7 @@ function Export-VisualHtmlReport($St, $Base) {
   </section>
 
   <section id="sec-errors">
-    <h2>近 14 天硬件 / 显卡 / 驱动 / 蓝屏关键日志</h2>
+    <h2>近 7 天硬件 / 显卡 / 驱动 / 蓝屏严重错误日志 (Level 1-2)</h2>
     <div class="panel"><table><thead><tr><th>事件来源</th><th>事件 ID</th><th style="text-align:right">次数</th><th>最新时间</th></tr></thead><tbody>$errRows</tbody></table></div>
   </section>
 
@@ -563,9 +748,11 @@ function Run-FullDiagnosis {
         $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="检测到 AMD X3D 处理器但电源计划非「平衡」，建议切回「平衡」并安装最新 AMD 芯片组驱动。" })
     }
 
-    if ($ramPct -ge 85 -or $mcMB -ge 1500) {
-        $score -= 8
-        $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="内存负载偏高 ($ramPct%，内存压缩 ${mcMB} MB)，建议精简开机自启与浏览器扩展。" })
+    if ($ramPct -ge 96 -or $mcMB -ge 2000) {
+        $score -= 6
+        $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="当前内存接近爆满 ($ramPct%，内存压缩 ${mcMB} MB)，建议关闭闲置浏览器标签页或查看 Top 10 进程排行。" })
+    } elseif ($ramPct -ge 85) {
+        $findings.Add([PSCustomObject]@{ Level='INFO'; Msg="当前正在运行较多程序，瞬时内存占用 $ramPct%（内存压缩 ${mcMB} MB），关闭部分网页/软件后即可回落，非系统故障。" })
     }
 
     # 显卡驱动年龄 & 物理高刷屏
@@ -615,14 +802,14 @@ function Run-FullDiagnosis {
         $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="虚拟内存 (C:\pagefile.sys) 占用 $($st.PageFileGB) GB C 盘空间，可在菜单 [4] 迁至 $($st.DataDrive)。" })
     }
 
-    # 近 14 天硬件/显卡/蓝屏/Wi-Fi/USB 关键报错（修复干净的 try/catch 循环）
-    $since14 = (Get-Date).AddDays(-14)
+    # 近 7 天硬件/显卡/蓝屏/Wi-Fi/USB 严重错误 (仅 Level 1-2，自动过滤 Intel Wi-Fi LSO 正常提示)
+    $since7 = (Get-Date).AddDays(-7)
     $sysErrors = New-Object System.Collections.Generic.List[object]
     foreach ($ep in @('WHEA-Logger','Display','nvlddmkm','amdkmdag','dxgkrnl','Microsoft-Windows-Kernel-Power','BugCheck','disk','stornvme','Netwtw10','Netwtw12','Netwtw14','Microsoft-Windows-USB-USBHUB3')) {
         $evs = $null
-        try { $evs = Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName=$ep; StartTime=$since14; Level=1,2,3} -MaxEvents 50 -ErrorAction Stop } catch { $evs = $null }
+        try { $evs = Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName=$ep; StartTime=$since7; Level=1,2} -MaxEvents 50 -ErrorAction Stop } catch { $evs = $null }
         if ($evs) {
-            $evs | Group-Object Id | ForEach-Object {
+            $evs | Where-Object { -not ($ep -like 'Netwtw*' -and $_.Id -in @(6062,5005,7021)) } | Group-Object Id | ForEach-Object {
                 $sysErrors.Add([PSCustomObject]@{ Provider=$ep; Id=$_.Name; Count=$_.Count; Latest=$_.Group[0].TimeCreated.ToString('MM-dd HH:mm') })
             }
         }
@@ -694,9 +881,11 @@ function Run-FullDiagnosis {
         $swMB = [math]::Round((Get-RoboGB (Join-Path $def 'Service Worker')) * 1024, 0)
         $extCnt = if (Test-Path (Join-Path $def 'Extensions')) { (Get-ChildItem (Join-Path $def 'Extensions') -Directory -ErrorAction SilentlyContinue).Count } else { 0 }
         $browserAudit.Add([PSCustomObject]@{ Name=$b.Name; Procs=($bps | Measure-Object).Count; TotalMB=$totMB; ExtMB=$extMB; CacheMB=$cMB; SwMB=$swMB; ExtCount=$extCnt })
-        if ($extMB -ge 400 -or $extCnt -ge 15) {
-            $score -= 4
-            $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="$($b.Name) 装了 $extCnt 个扩展（实时占 ${extMB} MB 内存）且 Service Worker 占 ${swMB} MB，建议打开 $($b.Scheme)://extensions 精简。" })
+        if ($extMB -ge 500 -and $extCnt -ge 20) {
+            $score -= 2
+            $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="$($b.Name) 装了 $extCnt 个扩展（实时占 ${extMB} MB 内存）且 Service Worker 占 ${swMB} MB，如觉得卡顿可按需打开 $($b.Scheme)://extensions 精简。" })
+        } elseif ($extCnt -ge 15) {
+            $findings.Add([PSCustomObject]@{ Level='INFO'; Msg="$($b.Name) 当前装有 $extCnt 个扩展（实时占 ${extMB} MB，SW ${swMB} MB），如需减负可打开 $($b.Scheme)://extensions 按需停用不常用扩展。" })
         }
     }
     $st.BrowserAudit = $browserAudit
@@ -828,12 +1017,17 @@ function Run-FullDiagnosis {
         if ($gb -ge 0.1) { $cleanList.Add([PSCustomObject]@{ Id=$ds.Id; Name=$ds.Name; Path=$ds.Path; GB=$gb; Admin=$false; Mode='DevCache'; Tool=$ds.Tool }) }
     }
     $st.CleanList = $cleanList; $st.CRecycleGB = Get-RoboGB 'C:\$Recycle.Bin'
-    $st.TotalSafeCleanGB = [math]::Round(($cleanList | Measure-Object GB -Sum).Sum, 2)
-    $migCands = if (Get-Command Get-MigratableCandidates -ErrorAction SilentlyContinue) { Get-MigratableCandidates -MinGB 0.3 } else { @() }
+    $st.TotalSafeCleanGB = [math]::Round((($cleanList | Where-Object { $_.Mode -ne 'DevCache' }) | Measure-Object GB -Sum).Sum, 2)
+    $st.TotalDevCacheGB  = [math]::Round((($cleanList | Where-Object { $_.Mode -eq 'DevCache' }) | Measure-Object GB -Sum).Sum, 2)
+    $migCands = if (Get-Command Get-MigratableCandidates -ErrorAction SilentlyContinue) { Get-MigratableCandidates -MinGB 0.5 } else { @() }
     $st.MigCandidates = $migCands; $st.TotalMigGB = [math]::Round(($migCands | Measure-Object GB -Sum).Sum, 2)
 
-    if ($cV.FreePct -lt 15 -or $st.TotalSafeCleanGB -ge 3.0) {
-        $findings.Add([PSCustomObject]@{ Level=$(if($cV.FreePct -lt 15){'RED'}else{'YELLOW'}); Msg="C 盘剩余 $($cV.FreeGB) GB ($($cV.FreePct)%)：按 [1] 可清 $($st.TotalSafeCleanGB) GB 纯垃圾，按 [M] 可将 $($st.TotalMigGB) GB 大目录无损软链迁出！" })
+    if ($cV.FreePct -lt 15) {
+        $findings.Add([PSCustomObject]@{ Level='RED'; Msg="C 盘剩余空间紧缺：$($cV.FreeGB) GB ($($cV.FreePct)%)！可按 [2] 打勾清理约 $($st.TotalSafeCleanGB) GB 纯垃圾，或按 [M] 挑选大目录无损迁出。" })
+    } elseif ($cV.FreePct -lt 20 -or $st.TotalSafeCleanGB -ge 8.0) {
+        $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="C 盘剩余 $($cV.FreeGB) GB ($($cV.FreePct)%)：可按 [2] 自由勾选清理 $($st.TotalSafeCleanGB) GB 缓存，或按 [M] 挑选大目录迁出（共 $($st.TotalMigGB) GB 候选）。" })
+    } elseif ($st.TotalSafeCleanGB -ge 2.0) {
+        $findings.Add([PSCustomObject]@{ Level='INFO'; Msg="C 盘空间健康（剩余 $($cV.FreeGB) GB / $($cV.FreePct)%），日常累积了约 $($st.TotalSafeCleanGB) GB 应用/浏览器纯缓存，需要时可按 [2] 自行勾选清理。" })
     }
 
     $hibFile = Get-Item 'C:\hiberfil.sys' -Force -ErrorAction SilentlyContinue
@@ -852,7 +1046,7 @@ function Run-FullDiagnosis {
                 $hp = [math]::Round(([double]$b.FullChargeCapacity / [double]$b.DesignCapacity) * 100, 1)
                 $st.BatterySummary = "健康度 ${hp}% (循环 $($b.CycleCount) 次)"
                 if ($hp -lt 70) {
-                    $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="电池物理健康度已降至 ${hp}%（循环 $($b.CycleCount) 次），不插电续航缩短属正常电池老化。" })
+                    $findings.Add([PSCustomObject]@{ Level='INFO'; Msg="电池物理健康度 ${hp}%（循环 $($b.CycleCount) 次），属长期正常物理老化，非软件问题。" })
                 }
             }
         }
@@ -913,7 +1107,9 @@ function Run-FullDiagnosis {
     else {
         $i = 1
         foreach ($f in $findings) {
-            Add-Line ("    {0}. [{1}] {2}" -f $i, $(if($f.Level -eq 'RED'){'严重'}else{'建议'}), $f.Msg) $(if($f.Level -eq 'RED'){'Red'}else{'Yellow'})
+            $tagTxt = if ($f.Level -eq 'RED') { '严重' } elseif ($f.Level -eq 'INFO') { '参考' } else { '建议' }
+            $tagCol = if ($f.Level -eq 'RED') { 'Red' } elseif ($f.Level -eq 'INFO') { 'Cyan' } else { 'Yellow' }
+            Add-Line ("    {0}. [{1}] {2}" -f $i, $tagTxt, $f.Msg) $tagCol
             $i++
         }
     }
@@ -990,17 +1186,20 @@ while ($true) {
         'M' { Invoke-SmartJunctionMigrator -BackupDir $BackupDir }
         '2' { Exec-CleanTargets $state $false }
         '3' {
-            $all = $state.AllControlItems
-            for ($i = 0; $i -lt $all.Count; $i++) {
-                $col = if ($all[$i].Category -eq '建议停用') { 'Yellow' } elseif ($all[$i].Category -eq '保留') { 'DarkGray' } else { 'White' }
-                Write-Host ("  [{0,2}] [{1}] ({2}) {3}" -f ($i + 1), $all[$i].Category, $all[$i].Type, $all[$i].Name) -ForegroundColor $col
-            }
-            $s = Read-Host "输入编号（空格分隔，输入 rec 一键停用全部[建议停用]，0 返回）"
-            if ($s -ieq 'rec') { Exec-DisableStartupAndServices @($all | Where-Object { $_.Category -eq '建议停用' }) }
-            elseif ($s -ne '0' -and -not [string]::IsNullOrWhiteSpace($s)) {
-                $picks = $s -split '[\s,]+' | Where-Object { $_ -match '^\d+$' } | ForEach-Object { $ix=[int]$_; if($ix -ge 1 -and $ix -le $all.Count){ $all[$ix-1] } }
-                Exec-DisableStartupAndServices $picks
-            }
+            $all = @($state.AllControlItems | Sort-Object @{E={if($_.Category -eq '建议停用'){0}elseif($_.Category -eq '需确认'){1}else{2}}})
+            if ($all.Count -eq 0) { Write-Host "  未检测到第三方自启/服务项。" -ForegroundColor Green; break }
+            $picks = Show-CheckPicker -Title 'WinDoctor [3] 自启、计划任务、UWP 与第三方常驻服务' `
+                -Subtitle '工具仅提供分类建议（已默认勾选「建议停用」项，「需确认 / 保留」默认不勾），你可自由打勾或取消后确认执行：' `
+                -Items $all `
+                -Columns @(
+                    @{ Header='分类建议'; Prop='Category'; Width=92 },
+                    @{ Header='来源类型'; Prop='Type';     Width=90 },
+                    @{ Header='名称';     Prop='Name';     Width=260 },
+                    @{ Header='路径 / 说明'; Prop='Cmd';   Width=380 }
+                ) `
+                -PreCheckScript { param($x) $x.Category -eq '建议停用' } `
+                -ConfirmText '停用/改手动'
+            if ($picks -and $picks.Count -gt 0) { Exec-DisableStartupAndServices $picks }
         }
         '4' { Exec-PerformanceAndInput $state $false }
         '5' { Exec-NetworkOptimization $state }

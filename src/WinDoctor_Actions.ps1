@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-    WinDoctor v1.1.0 - 安全优化与系统修复执行模块
+    WinDoctor v1.1.1 - 安全优化与系统修复执行模块
 .DESCRIPTION
-    包含：C盘与全浏览器/国产应用纯垃圾清理、DriverStore 旧驱动安全瘦身、
+    包含：C盘与全浏览器/国产应用纯垃圾清理（弹窗打勾自选）、DriverStore 旧驱动安全瘦身（弹窗打勾自选）、
     注册表/启动文件夹/UWP/计划任务/第三方常驻服务统一治理与回滚、
-    外接键鼠USB断电与卡顿优化、电源/休眠/虚拟内存优化、右键菜单精简、
+    外接键鼠USB断电与卡顿优化、电源/休眠/虚拟内存优化、右键菜单精简（弹窗打勾自选）、
     网络调优(Wi-Fi 5GHz / 有线EEE / DNS，20秒断网自动回滚) + 4秒下载测速与Bufferbloat实测、
     以及系统暗病修复(Defender整盘排除修复 / Roaming MSIX 0x80070057修复 / SFC校验)。
 #>
@@ -14,7 +14,35 @@ function Exec-CleanTargets($State, [bool]$AutoMode = $false) {
     $cBefore = [math]::Round((Get-Volume -DriveLetter C).SizeRemaining / 1GB, 2)
     $adminCmds = New-Object System.Collections.Generic.List[string]
 
-    foreach ($cl in $State.CleanList) {
+    $targets = @()
+    if ($AutoMode) {
+        # [1] 一键优化绝不擅自清理开发工具包缓存 (uv/pnpm/npm/pip)，只清纯系统/浏览器/软件临时缓存
+        $targets = @($State.CleanList | Where-Object { $_.Mode -ne 'DevCache' })
+    } else {
+        if ($State.CleanList.Count -gt 0) {
+            $pickList = @($State.CleanList | ForEach-Object {
+                $cat = if ($_.Mode -eq 'DevCache') { '开发缓存(按需)' } elseif ($_.Mode -eq 'BrowserCache') { '浏览器纯缓存(推荐)' } else { '系统/软件纯缓存(推荐)' }
+                [PSCustomObject]@{ Raw=$_; Category=$cat; SizeStr="$($_.GB) GB"; Name=$_.Name; Path=$_.Path }
+            })
+            $picked = Show-CheckPicker -Title 'WinDoctor [2] C 盘缓存与纯垃圾精细清理' `
+                -Subtitle '工具已按类型分类（默认勾选系统/浏览器纯缓存，开发缓存默认不勾；绝不动密码、Cookie 与个人文件），你可自由增减勾选：' `
+                -Items $pickList `
+                -Columns @(
+                    @{ Header='分类建议'; Prop='Category'; Width=155 },
+                    @{ Header='体积';     Prop='SizeStr';  Width=85  },
+                    @{ Header='清理项目'; Prop='Name';     Width=210 },
+                    @{ Header='位置';     Prop='Path';     Width=360 }
+                ) `
+                -PreCheckScript { param($x) $x.Raw.Mode -ne 'DevCache' } `
+                -ConfirmText '开始清理勾选项'
+            if ($null -eq $picked) { return }
+            $targets = @($picked | ForEach-Object { $_.Raw })
+        } else {
+            Write-Host "  [很干净] 未检测到可清理的 C 盘大体积缓存。" -ForegroundColor Green
+        }
+    }
+
+    foreach ($cl in $targets) {
         if ($cl.Mode -eq 'CleanDir' -and -not $cl.Admin) {
             Get-ChildItem $cl.Path -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
             Log-Op "已清理: $($cl.Name) ($($cl.GB) GB)"
@@ -50,16 +78,20 @@ function Exec-CleanTargets($State, [bool]$AutoMode = $false) {
         }
     }
 
-    # 非自动模式下：检查是否有被新版取代的旧显卡/网卡驱动包 (DriverStore 瘦身)
+    # 非自动模式下：DriverStore 已被新版取代的旧驱动包（弹窗打勾自选，默认全不勾）
     if (-not $AutoMode -and $State.OldDriverPacks -and $State.OldDriverPacks.Count -gt 0) {
-        Write-Host "`n检测到 $($State.OldDriverPacks.Count) 个已被新版取代的旧显卡/无线/蓝牙驱动包 (DriverStore 冗余)：" -ForegroundColor Yellow
-        foreach ($od in $State.OldDriverPacks) {
-            Write-Host ("  - {0} | {1} ({2})" -f $od.Published, $od.Original, $od.Version)
-        }
-        Write-Host "  (说明: 若你刚刚更新完驱动，建议先稳用几天确认无问题后再清理旧包)" -ForegroundColor DarkGray
-        if ((Read-Host "是否安全清理上述旧版驱动包（仅删已被新版取代的闲置包）？(y/n)") -match '^[yY]') {
-            foreach ($od in $State.OldDriverPacks) {
-                $adminCmds.Add("pnputil /delete-driver $($od.Published) | Out-Null")
+        if ((Read-Host "检测到 $($State.OldDriverPacks.Count) 个已被新版取代（>60天）的旧驱动包，是否打开清单查看并自选清理？(y/n)") -match '^[yY]') {
+            $pickedDrv = Show-CheckPicker -Title 'WinDoctor 旧驱动包清理 (DriverStore 冗余)' `
+                -Subtitle '以下旧驱动包均已有更新版本且早于最新版 60 天以上（默认全不勾；刚更新完驱动建议先稳用几天再清）：' `
+                -Items @($State.OldDriverPacks) `
+                -Columns @(
+                    @{ Header='发布包名'; Prop='Published'; Width=130 },
+                    @{ Header='原始 INF'; Prop='Original';  Width=220 },
+                    @{ Header='旧版日期与版本号'; Prop='Version'; Width=360 }
+                ) `
+                -ConfirmText '删除勾选旧驱动包'
+            if ($pickedDrv -and $pickedDrv.Count -gt 0) {
+                foreach ($od in $pickedDrv) { $adminCmds.Add("pnputil /delete-driver $($od.Published) | Out-Null") }
             }
         }
     }
@@ -195,27 +227,29 @@ foreach ($d in $usbDevs) { Set-CimInstance -InputObject $d -Property @{ Enable =
     }
 }
 
-# --- 4. 右键菜单精简（自动保护 Windows Defender EPP，完整 .reg 备份） ---
+# --- 4. 右键菜单精简（弹窗打勾自选，自动保护 Windows Defender EPP，完整 .reg 备份） ---
 function Exec-CleanContextMenu($State) {
-    $list = $State.ContextBloat
+    $list = @($State.ContextBloat)
     if (-not $list -or $list.Count -eq 0) { Write-Host "  右键菜单非常干净，无需清理。" -ForegroundColor Green; return }
-    Write-Host "`n检测到以下第三方右键扩展（已自动保护 Windows Defender）：" -ForegroundColor Yellow
-    for ($i = 0; $i -lt $list.Count; $i++) {
-        Write-Host ("  [{0}] {1}\{2}" -f ($i + 1), $list[$i].KeyBase, $list[$i].Name.Trim())
-    }
-    $sel = Read-Host "输入要移除的编号（空格分隔，all 全选，0 返回）"
-    if ($sel -eq '0' -or [string]::IsNullOrWhiteSpace($sel)) { return }
-    $indices = if ($sel.Trim() -ieq 'all') { 1..$list.Count } else { $sel -split '[\s,]+' | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ } }
+
+    $picked = Show-CheckPicker -Title 'WinDoctor [6] 资源管理器右键冗余扩展精简' `
+        -Subtitle '默认全不勾，请自行打勾要移除的第三方右键菜单项（已自动保护 Windows Defender，移除前完整导出 3 份 .reg 备份）：' `
+        -Items $list `
+        -Columns @(
+            @{ Header='扩展名称'; Prop='Name';    Width=190 },
+            @{ Header='作用范围'; Prop='KeyBase'; Width=270 },
+            @{ Header='关联 DLL'; Prop='Dll';     Width=350 }
+        ) `
+        -ConfirmText '移除勾选扩展'
+    if (-not $picked -or $picked.Count -eq 0) { return }
 
     $ops = New-Object System.Collections.Generic.List[string]
     $ops.Add("reg export 'HKCR\*\shellex\ContextMenuHandlers' '$BackupDir\ctx_star.reg' /y | Out-Null")
     $ops.Add("reg export 'HKCR\Directory\shellex\ContextMenuHandlers' '$BackupDir\ctx_dir.reg' /y | Out-Null")
     $ops.Add("reg export 'HKCR\Directory\Background\shellex\ContextMenuHandlers' '$BackupDir\ctx_bg.reg' /y | Out-Null")
-    foreach ($idx in $indices) {
-        if ($idx -ge 1 -and $idx -le $list.Count) {
-            $p = $list[$idx - 1].RegPath -replace "'", "''"
-            $ops.Add("Remove-Item -LiteralPath '$p' -Recurse -Force -ErrorAction SilentlyContinue")
-        }
+    foreach ($it in $picked) {
+        $p = $it.RegPath -replace "'", "''"
+        $ops.Add("Remove-Item -LiteralPath '$p' -Recurse -Force -ErrorAction SilentlyContinue")
     }
     @(
         "# WinDoctor 右键菜单回滚脚本",
