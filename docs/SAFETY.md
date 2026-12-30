@@ -1,40 +1,72 @@
-# Safety Architecture & Engineering Guardrails
+# 安全架构与工程护栏 (Safety Architecture)
 
-WinDoctor is designed so that non-technical users can run it safely without an expert sitting next to them. Below are the core safety mechanisms built into the codebase.
+WinDoctor 的核心目标是让**没有工程师在旁指导的普通用户**也能安全完成 Windows 体检、优化与 C 盘空间迁移。以下是写死在代码中的 6 层安全工程机制。
 
-## 1. Execution Flow
+---
+
+## 1. 标准执行闭环
 
 ```mermaid
 flowchart LR
-    A["Launch WinDoctor.bat"] --> B["Read-Only 8-Dimension Audit"]
-    B --> C["Score (0-100) + Baseline + HTML Report"]
-    C --> D{"User Explicit Confirmation"}
-    D -->|Snapshot & Rollback Script| E["Safe Execution"]
-    E --> F["Before vs After Diff [9]"]
-    E -.->|Anytime| G["Built-In Rollback Menu [R]"]
+    A["双击 WinDoctor.bat"] --> B["纯只读 8 维度体检"]
+    B --> C["0-100 健康评分 + 首次基线 + HTML 报告"]
+    C --> D{"用户明确确认"}
+    D -->|自动留存快照 + 生成 rollback_*.ps1| E["执行安全优化 / 原子迁移"]
+    E --> F["[9] 前后量化对比"]
+    E -.->|随时后悔| G["[R] 内置一键回滚菜单"]
 ```
 
-## 2. Atomic Junction Migration (`src/WinDoctor_Migrate.ps1`)
+- **默认只读**：启动后仅执行只读采集，绝不在用户确认前改动注册表、服务、任务或文件。
+- **最小权限**：普通权限即可完成全部只读体检与大多数迁移，仅在涉及系统服务、DISM、网卡驱动或系统修复时按需弹出 UAC 提权。
 
-Blindly moving folders across drives with `Move-Item` or deleting before verifying is a common cause of data loss. WinDoctor uses a 4-stage atomic pipeline:
+---
 
-1. **Hardcoded Blocklist**: Rejects system and MSIX-sensitive paths (`AppData\Roaming`, `Local\Microsoft`, `Local\Packages`, `Local\Google`, `Local\Programs`, `Roaming\Microsoft`) to prevent Windows 11 Photos/Widgets `0x80070057` (`E_INVALIDARG`) Desktop AppX container crashes.
-2. **Pre-Flight Space & Lock Test**:
-   - Checks that target NTFS volume has at least `SourceSize + 3 GB` free.
-   - Performs an instant rename-and-revert (`Rename-Item` -> `.__wd_locktest` -> original) *before* copying any gigabytes. If any running process locks a file inside, the folder is skipped cleanly with zero side effects.
-3. **Copy & Byte-Level Verification**: Copies via `robocopy /E /COPY:DAT /XJ`, verifies exit code `< 8`, and confirms destination size is at least `95%` of source size.
-4. **Millisecond Swap + Reverse Script**: Atomically swaps the renamed original for `mklink /J`, verifies accessibility, deletes the temporary original, and generates a dedicated `rollback_migrate_<name>.ps1` script that can copy data back to `C:` and remove the junction in one click.
+## 2. 原子软链大目录迁移 (`src/WinDoctor_Migrate.ps1`, `[M] -> [b]`)
 
-## 3. Native Shell Folder Migration (`[M] -> [a]`)
+直接 `Move-Item` 或未校验就删原目录极易造成数据损坏。WinDoctor 采用 4 阶段原子流水线：
 
-Instead of using junctions for `Downloads`, `Documents`, `Desktop`, `Pictures`, `Videos`, or `Music`, WinDoctor uses Windows' native `User Shell Folders` registry mechanism and notifies Explorer via `SHChangeNotify`:
-- Automatically detects if a folder is currently managed by **OneDrive** and skips it to avoid sync corruption.
-- Exports `user_shell_folders_before.reg` and generates per-folder rollback scripts.
+1. **硬编码雷区黑名单**：强制屏蔽 `AppData\Roaming`、`Local\Microsoft`、`Local\Packages`、`Local\Google`、`Local\Programs`、`Roaming\Microsoft` 等系统与 MSIX 沙箱目录，避免破坏 DPAPI 凭据或触发 Windows 11「照片 / 小组件」`0x80070057` (`E_INVALIDARG`) 报错。
+2. **前置空间与锁文件预检**：
+   - 检查目标 NTFS 分区剩余空间至少为 `源目录体积 + 3 GB`。
+   - 在复制任何数据前，先执行瞬时改名测试（`Rename-Item` → `.__wd_locktest` → 改回原名）。只要有进程占用其中任一文件，立刻无副作用跳过。
+3. **拷贝与字节级复核**：使用 `robocopy /E /COPY:DAT /XJ` 复制，要求退出码 `< 8` 且目标目录体积达到源目录的 **95% 以上**。
+4. **毫秒级切换与专属还原脚本**：将原目录改名为临时目录 → 建立 `mklink /J` 软链 → 校验可读 → 清理临时目录 → 为该目录单独生成 `rollback_migrate_<名称>.ps1`，可在 `[R]` 菜单中一键搬回 C 盘并移除软链。
 
-## 4. Network Dead-Man Switch (`[5]`)
+---
 
-Modifying NIC advanced properties or DNS can accidentally cut off remote or home networks. Every network action in `src/WinDoctor_Actions.ps1`:
-1. Generates `rollback_network_admin.ps1` **before** applying changes.
-2. Applies changes and flushes DNS.
-3. Polls both the default gateway and external reachability (`223.5.5.5`) for up to **20 seconds**.
-4. Automatically invokes `rollback_network_admin.ps1` if connectivity fails to recover.
+## 3. Windows 个人库官方原生搬家 (`[M] -> [a]`)
+
+对于 `下载 / 文档 / 桌面 / 图片 / 视频 / 音乐` 等系统个人库，WinDoctor 不使用软链，而是走微软官方 `User Shell Folders` 注册表机制并通过 `SHChangeNotify` 刷新资源管理器：
+- 自动检测该目录当前是否受 **OneDrive** 托管，若受同步托管则自动跳过防止云盘冲突。
+- 搬家前自动导出 `user_shell_folders_before.reg` 快照，并为每个目录生成独立回滚脚本。
+
+---
+
+## 4. 网络 20 秒断网自动回滚与零落盘测速 (`[5]`)
+
+- **Dead-Man Switch 断网自动回滚 (`[5] -> [a]`)**：
+  1. 修改任何网卡高级属性或 DNS **之前**，先生成 `rollback_network_admin.ps1`。
+  2. 应用变更并刷新 DNS 缓存。
+  3. 持续探测默认网关与外网可达性（`223.5.5.5`）最长 **20 秒**。
+  4. 若超时仍无法连通，自动触发回滚脚本恢复原网卡与 DNS 配置。
+- **4 秒 Bufferbloat 零落盘测速 (`[5] -> [b]`)**：
+  - 仅在用户主动选择 `[b]` 时调用系统内置 `curl.exe`，下载数据通过 `-o NUL` 纯内存抛弃，**不写入磁盘、不安装第三方插件、不上传任何机器信息**。
+
+---
+
+## 5. 自启、启动文件夹、UWP 与服务全可逆停用 (`[1]` / `[3]`)
+
+所有停用项在执行前都会写入对应备份并生成回滚命令：
+- **注册表 Run**：记录完整键路径与原值，回滚脚本可直接写回。
+- **启动文件夹 (`.lnk`)**：先将快捷方式原样备份到本次会话目录的 `startup_lnk_backup\` 下再移出，回滚时原路复制还原。
+- **UWP 商店应用自启**：仅将 `HKCU\...\AppModel\SystemAppData` 下对应任务 `State` 由 `2` 改为 `1`（等效于任务管理器禁用），回滚时改回 `2`。
+- **计划任务与第三方服务**：仅对非微软且排除在安全白名单之外的项禁用或改为 `Manual` 手动启动，并生成精确回滚脚本。
+
+---
+
+## 6. `DriverStore` 旧驱动包安全瘦身护栏 (`[2]`)
+
+清理 `DriverStore` 驱动仓库时若误删正在使用的驱动会导致显卡或网卡失效，因此 WinDoctor 强制施加 3 重约束：
+1. **绝不在 `[1]` 一键优化中自动执行**，仅可在 `[2]` 精细清理中由用户查看清单后手动输入 `y` 确认。
+2. **同源最新版本校验**：解析 `pnputil /enum-drivers`，仅当同一原始 INF 文件存在**更新版本**时，才将旧版本列为候选。
+3. **60 天宽限期**：旧包驱动日期必须比当前最新版早 **60 天以上**，且调用 `pnputil /delete-driver`（不加 `/force` 强制删除），Windows 内核会二次拒绝删除任何仍在设备树中绑定的驱动包。
