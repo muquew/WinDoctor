@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    WinDoctor v1.0.0 - 空间搬家中心（Windows 个人库原生搬家 + C 盘大目录原子软链迁移 + 存储感知）
+    WinDoctor v1.1.0 - 空间搬家中心（Windows 个人库原生搬家 + C 盘大目录原子软链迁移 + 存储感知）
 .DESCRIPTION
     1. [子项 A] Windows 官方个人库原生搬家（下载/文档/桌面/图片/视频/音乐 -> 数据盘，带 OneDrive 冲突检测与一键还原）
     2. [子项 B] 第三方大目录原子安全软链迁移 (mklink /J)，内置系统/MSIX 雷区黑名单、锁检测与字节复核

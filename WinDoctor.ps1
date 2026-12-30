@@ -20,7 +20,7 @@ param(
     [switch]$Version
 )
 
-$script:AppVersion = '1.0.0'
+$script:AppVersion = '1.1.0'
 if ($Version) {
     Write-Output "WinDoctor v$($script:AppVersion)"
     exit 0
@@ -167,95 +167,303 @@ function Esc-Html([string]$s) {
 function Export-VisualHtmlReport($St, $Base) {
     $scoreColor = if ($St.Score -ge 85) { '#10b981' } elseif ($St.Score -ge 65) { '#f59e0b' } else { '#ef4444' }
     $scoreLabel = if ($St.Score -ge 85) { '状态良好' } elseif ($St.Score -ge 65) { '建议优化' } else { '急需优化' }
+    $ringCirc = 263.89
+    $ringOffset = [math]::Round($ringCirc * (1 - ($St.Score / 100.0)), 1)
 
     $diffHtml = ''
     if ($Base) {
         $cDiff = [math]::Round($St.CFreeGB - $Base.CFreeGB, 2)
         $sDiff = $St.Score - $Base.Score
+        $cDiffStr = if ($cDiff -ge 0) { "+$cDiff GB" } else { "$cDiff GB" }
+        $sDiffStr = if ($sDiff -ge 0) { "+$sDiff 分" } else { "$sDiff 分" }
         $diffHtml = @"
-<h2>优化前后量化对比（本次会话）</h2>
-<div class="panel"><table>
-  <tr><th>指标</th><th>优化前</th><th>当前最新</th><th>变化</th></tr>
-  <tr><td>综合健康评分</td><td>$($Base.Score) 分</td><td><b>$($St.Score) 分</b></td><td style="color:#34d399;font-weight:700">$(if($sDiff -ge 0){"+$sDiff"}else{"$sDiff"}) 分</td></tr>
-  <tr><td>C 盘剩余空间</td><td>$($Base.CFreeGB) GB</td><td><b>$($St.CFreeGB) GB</b></td><td style="color:#34d399;font-weight:700">$(if($cDiff -ge 0){"+$cDiff"}else{"$cDiff"}) GB</td></tr>
-  <tr><td>建议停用自启/服务</td><td>$($Base.DisableCount) 项</td><td><b>$($St.DisableCount) 项</b></td><td>$(if($St.DisableCount -lt $Base.DisableCount){"减少 $($Base.DisableCount - $St.DisableCount) 项"}else{"持平"})</td></tr>
-  <tr><td>内存占用率</td><td>$($Base.RamPct)%</td><td><b>$($St.RamPct)%</b></td><td>$([math]::Round($St.RamPct - $Base.RamPct, 1))%</td></tr>
-  <tr><td>网关延迟</td><td>$($Base.GwPingMs) ms</td><td><b>$($St.GwPingMs) ms</b></td><td>—</td></tr>
-</table></div>
+<section id="sec-diff">
+  <h2>优化前后量化对比</h2>
+  <div class="panel"><table>
+    <thead><tr><th>指标</th><th>优化前</th><th>优化后</th><th>变化</th></tr></thead>
+    <tbody>
+      <tr><td>综合健康评分</td><td>$($Base.Score) 分</td><td><b>$($St.Score) 分</b></td><td><span class="badge ok">$sDiffStr</span></td></tr>
+      <tr><td>C 盘剩余空间</td><td>$($Base.CFreeGB) GB</td><td><b>$($St.CFreeGB) GB</b></td><td><span class="badge ok">$cDiffStr</span></td></tr>
+      <tr><td>建议停用自启/服务</td><td>$($Base.DisableCount) 项</td><td><b>$($St.DisableCount) 项</b></td><td>$(if($St.DisableCount -lt $Base.DisableCount){"<span class='badge ok'>减少 $($Base.DisableCount - $St.DisableCount) 项</span>"}else{"持平"})</td></tr>
+      <tr><td>内存占用率</td><td>$($Base.RamPct)%</td><td><b>$($St.RamPct)%</b></td><td>$([math]::Round($St.RamPct - $Base.RamPct, 1))%</td></tr>
+      <tr><td>网关延迟</td><td>$($Base.GwPingMs) ms</td><td><b>$($St.GwPingMs) ms</b></td><td>—</td></tr>
+    </tbody>
+  </table></div>
+</section>
 "@
     }
 
-    $findingHtml = if ($St.Findings.Count -eq 0) { '<div class="card ok">✅ 全部 8 大维度体检过关，没有明显隐患！</div>' } else {
+    $findingHtml = if ($St.Findings.Count -eq 0) {
+        '<div class="alert ok"><span class="dot"></span><div><b>全部 8 大维度体检过关</b><p>当前硬件、磁盘、网络、安全与后台状态均很健康，无需折腾。</p></div></div>'
+    } else {
         ($St.Findings | ForEach-Object {
             $cls = if ($_.Level -eq 'RED') { 'bad' } else { 'warn' }
-            $ico = if ($_.Level -eq 'RED') { '🔴' } else { '🟡' }
-            "<div class='card $cls'>$ico $(Esc-Html $_.Msg)</div>"
+            $lbl = if ($_.Level -eq 'RED') { '高优先级' } else { '优化建议' }
+            "<div class='alert $cls'><span class='dot'></span><div><b>$lbl</b><p>$(Esc-Html $_.Msg)</p></div></div>"
         }) -join "`n"
     }
 
     $volHtml = ($St.Volumes | ForEach-Object {
         $usedPct = [math]::Round(100 - $_.FreePct, 1)
-        $barCol = if ($_.Letter -eq 'C' -and $_.FreePct -lt 15) { '#ef4444' } elseif ($_.Letter -eq 'C' -and $_.FreePct -lt 25) { '#f59e0b' } else { '#3b82f6' }
-        "<div class='bar-row'><div class='bar-lbl'><b>$($_.Letter): 盘</b> — 剩余 $($_.FreeGB) GB / $($_.TotalGB) GB ($($_.FreePct)% 可用)</div><div class='bar-bg'><div class='bar-fill' style='width:${usedPct}%;background:$barCol'></div></div></div>"
+        $barCol = if ($_.Letter -eq 'C' -and $_.FreePct -lt 15) { '#ef4444' } elseif ($_.Letter -eq 'C' -and $_.FreePct -lt 25) { '#f59e0b' } else { '#2563eb' }
+        "<div class='bar-row'><div class='bar-head'><span><b>$($_.Letter): 盘</b> · 剩余 $($_.FreeGB) GB / 共 $($_.TotalGB) GB</span><span class='mono'>$($_.FreePct)% 可用</span></div><div class='bar-track'><div class='bar-fill' style='width:${usedPct}%;background:$barCol'></div></div></div>"
     }) -join "`n"
 
-    $cleanRows = if ($St.CleanList.Count -gt 0) { ($St.CleanList | ForEach-Object { "<tr><td>$(Esc-Html $_.Name)</td><td class='num'>$($_.GB) GB</td><td><span class='badge ok'>安全可清</span></td></tr>" }) -join "`n" } else { '<tr><td colspan="3">C 盘垃圾极少</td></tr>' }
-    $migRows = if ($St.MigCandidates.Count -gt 0) { ($St.MigCandidates | Select-Object -First 12 | ForEach-Object { "<tr><td><b>$(Esc-Html $_.Name)</b><br><small>$(Esc-Html $_.FullPath)</small></td><td>$(Esc-Html $_.Desc)</td><td class='num'>$($_.GB) GB</td><td><span class='badge warn'>$(Esc-Html $_.Tag)</span></td></tr>" }) -join "`n" } else { '<tr><td colspan="4">未检出 >=0.3 GB 可迁大目录</td></tr>' }
-    $startRows = if ($St.AllControlItems.Count -gt 0) { ($St.AllControlItems | Sort-Object @{E={if($_.Category -eq '建议停用'){0}elseif($_.Category -eq '需确认'){1}else{2}}} | Select-Object -First 30 | ForEach-Object { $b = if($_.Category -eq '建议停用'){'bad'}elseif($_.Category -eq '保留'){'ok'}else{'warn'}; "<tr><td>$(Esc-Html $_.Name)</td><td>$($_.Type)</td><td><span class='badge $b'>$($_.Category)</span></td></tr>" }) -join "`n" } else { '<tr><td colspan="3">无第三方常驻项</td></tr>' }
-    $errRows = if ($St.SysErrors.Count -gt 0) { ($St.SysErrors | ForEach-Object { "<tr><td>$(Esc-Html $_.Provider)</td><td>ID $($_.Id)</td><td class='num'>$($_.Count) 次</td><td>$($_.Latest)</td></tr>" }) -join "`n" } else { '<tr><td colspan="4">近 14 天无硬件/显卡/驱动/蓝屏关键报错 ✅</td></tr>' }
-    $browserRows = if ($St.BrowserAudit.Count -gt 0) { ($St.BrowserAudit | ForEach-Object { "<tr><td>$($_.Name)</td><td>$($_.Procs) 进程 / 总 $($_.TotalMB) MB（扩展 $($_.ExtMB) MB）</td><td>缓存 $($_.CacheMB) MB / SW $($_.SwMB) MB</td><td>$($_.ExtCount) 个扩展</td></tr>" }) -join "`n" } else { '<tr><td colspan="4">未检测到 Edge/Chrome</td></tr>' }
+    $cleanRows = if ($St.CleanList.Count -gt 0) { ($St.CleanList | ForEach-Object { "<tr><td>$(Esc-Html $_.Name)</td><td class='num'>$($_.GB) GB</td><td><span class='badge ok'>安全可清</span></td></tr>" }) -join "`n" } else { '<tr><td colspan="3" class="muted">C 盘纯垃圾极少</td></tr>' }
+    if ($St.OldDriverPacks -and $St.OldDriverPacks.Count -gt 0) {
+        $cleanRows += "`n<tr><td>DriverStore 已被新版取代的旧驱动包 ($($St.OldDriverPacks.Count) 个)</td><td class='num'>菜单 [2] 可选</td><td><span class='badge warn'>按需瘦身</span></td></tr>"
+    }
+
+    $migRows = if ($St.MigCandidates.Count -gt 0) { ($St.MigCandidates | Select-Object -First 15 | ForEach-Object { "<tr><td><b>$(Esc-Html $_.Name)</b><br><small>$(Esc-Html $_.FullPath)</small></td><td>$(Esc-Html $_.Desc)</td><td class='num'>$($_.GB) GB</td><td><span class='badge warn'>$(Esc-Html $_.Tag)</span></td></tr>" }) -join "`n" } else { '<tr><td colspan="4" class="muted">未检出 >= 0.3 GB 的可迁大目录</td></tr>' }
+
+    $startRows = if ($St.AllControlItems.Count -gt 0) { ($St.AllControlItems | Sort-Object @{E={if($_.Category -eq '建议停用'){0}elseif($_.Category -eq '需确认'){1}else{2}}} | ForEach-Object {
+        $b = if ($_.Category -eq '建议停用') { 'bad' } elseif ($_.Category -eq '保留') { 'ok' } else { 'warn' }
+        "<tr data-cat='$($_.Category)'><td><b>$(Esc-Html $_.Name)</b></td><td><span class='pill-type'>$($_.Type)</span></td><td><span class='badge $b'>$($_.Category)</span></td></tr>"
+    }) -join "`n" } else { '<tr><td colspan="3" class="muted">无第三方常驻项</td></tr>' }
+
+    $errRows = if ($St.SysErrors.Count -gt 0) { ($St.SysErrors | ForEach-Object { "<tr><td><b>$(Esc-Html $_.Provider)</b></td><td class='mono'>ID $($_.Id)</td><td class='num'>$($_.Count) 次</td><td class='mono'>$($_.Latest)</td></tr>" }) -join "`n" } else { '<tr><td colspan="4" class="muted">近 14 天无硬件 / 显卡 / 驱动 / 蓝屏关键报错</td></tr>' }
+
+    $browserRows = if ($St.BrowserAudit.Count -gt 0) { ($St.BrowserAudit | ForEach-Object { "<tr><td><b>$($_.Name)</b></td><td>$($_.Procs) 进程 · 总 <b>$($_.TotalMB) MB</b>（扩展 $($_.ExtMB) MB）</td><td>缓存 $($_.CacheMB) MB · SW $($_.SwMB) MB</td><td class='num'>$($_.ExtCount) 个</td></tr>" }) -join "`n" } else { '<tr><td colspan="4" class="muted">未检测到 Edge / Chrome</td></tr>' }
+
+    $procRamRows = if ($St.TopRamProcs.Count -gt 0) { ($St.TopRamProcs | ForEach-Object { "<tr><td><b>$(Esc-Html $_.Name)</b></td><td>$($_.Cnt) 进程</td><td class='num'>$($_.RamMB) MB</td><td class='num'>$($_.CpuSec) s</td></tr>" }) -join "`n" } else { '<tr><td colspan="4" class="muted">无数据</td></tr>' }
+
+    $specPills = New-Object System.Collections.Generic.List[string]
+    $specPills.Add("<span>💻 $(Esc-Html $St.Model) ($(if($St.IsLaptop){'笔记本'}else{'台式机'}))</span>")
+    $specPills.Add("<span>⚙️ $(Esc-Html $St.CpuName)</span>")
+    $specPills.Add("<span>🧠 $(Esc-Html $St.RamTopology)</span>")
+    if ($St.CpuTempC -gt 0) { $specPills.Add("<span>🌡️ 温度 $($St.CpuTempC)°C · 30天降频 $($St.ThrottleCount) 次</span>") }
+    if ($St.BatterySummary) { $specPills.Add("<span>🔋 $(Esc-Html $St.BatterySummary)</span>") }
+    $specPills.Add("<span>🌐 $(Esc-Html $St.NetSummary) · 网关 $($St.GwPingMs)ms / 外网 $($St.ExtPingMs)ms</span>")
+    $pillsHtml = $specPills -join "`n"
 
     $html = @"
-<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>WinDoctor v$($script:AppVersion) 全维度体检报告 - $env:COMPUTERNAME</title>
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WinDoctor v$($script:AppVersion) 电脑健康体检报告 - $env:COMPUTERNAME</title>
 <style>
-  body { font-family: "Microsoft YaHei", "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; line-height: 1.6; }
-  .wrap { max-width: 980px; margin: 0 auto; }
-  .hero { display: flex; justify-content: space-between; align-items: center; background: #1e293b; border-radius: 16px; padding: 24px 28px; margin-bottom: 20px; border: 1px solid #334155; }
-  .score { font-size: 54px; font-weight: 800; color: $scoreColor; line-height: 1; }
-  .score-sub { font-size: 14px; color: $scoreColor; font-weight: 600; margin-top: 6px; text-align: center; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 20px; }
-  .kpi { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 14px 16px; }
-  .kpi .k { font-size: 12px; color: #94a3b8; } .kpi .v { font-size: 17px; font-weight: 700; margin-top: 4px; color: #f8fafc; }
-  h2 { font-size: 16px; color: #38bdf8; margin: 22px 0 10px; border-left: 4px solid #38bdf8; padding-left: 10px; }
-  .card { padding: 11px 15px; border-radius: 10px; margin-bottom: 8px; font-size: 14px; }
-  .card.bad { background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.4); }
-  .card.warn { background: rgba(245,158,11,.14); border: 1px solid rgba(245,158,11,.38); }
-  .card.ok { background: rgba(16,185,129,.14); border: 1px solid rgba(16,185,129,.38); }
-  .panel { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 15px; margin-bottom: 14px; }
-  .bar-row { margin-bottom: 10px; } .bar-lbl { font-size: 13px; margin-bottom: 4px; }
-  .bar-bg { height: 10px; background: #0f172a; border-radius: 99px; overflow: hidden; } .bar-fill { height: 100%; border-radius: 99px; }
+  :root {
+    --bg: #f4f6f9; --surface: #ffffff; --surface-2: #f8fafc; --border: #e2e8f0;
+    --text: #0f172a; --muted: #64748b; --accent: #2563eb; --accent-soft: #eff6ff;
+    --ok: #059669; --ok-bg: #ecfdf5; --ok-bd: #a7f3d0;
+    --warn: #d97706; --warn-bg: #fffbeb; --warn-bd: #fde68a;
+    --bad: #dc2626; --bad-bg: #fef2f2; --bad-bd: #fecaca;
+    --shadow: 0 1px 3px rgba(15,23,42,.06), 0 6px 18px rgba(15,23,42,.04);
+  }
+  [data-theme="dark"] {
+    --bg: #0b1120; --surface: #131c31; --surface-2: #19243d; --border: #263450;
+    --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8; --accent-soft: rgba(56,189,248,.12);
+    --ok: #34d399; --ok-bg: rgba(16,185,129,.12); --ok-bd: rgba(16,185,129,.32);
+    --warn: #fbbf24; --warn-bg: rgba(245,158,11,.12); --warn-bd: rgba(245,158,11,.32);
+    --bad: #f87171; --bad-bg: rgba(239,68,68,.13); --bad-bd: rgba(239,68,68,.35);
+    --shadow: 0 4px 20px rgba(0,0,0,.35);
+  }
+  * { box-sizing: border-box; }
+  body { font-family: "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); margin: 0; line-height: 1.6; transition: background .2s, color .2s; }
+  .topbar { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(12px); background: color-mix(in srgb, var(--surface) 88%, transparent); border-bottom: 1px solid var(--border); }
+  .topbar-in { max-width: 1040px; margin: 0 auto; padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .brand { font-weight: 800; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .brand .ver { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+  .nav { display: flex; gap: 6px; flex-wrap: wrap; }
+  .nav a { text-decoration: none; color: var(--muted); font-size: 12px; padding: 4px 9px; border-radius: 6px; font-weight: 500; }
+  .nav a:hover { background: var(--surface-2); color: var(--text); }
+  .actions { display: flex; gap: 8px; }
+  .btn { cursor: pointer; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; padding: 5px 11px; font-size: 12px; font-weight: 600; font-family: inherit; }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 22px 20px 44px; }
+  .hero { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 26px 28px; box-shadow: var(--shadow); display: flex; justify-content: space-between; align-items: center; gap: 24px; flex-wrap: wrap; }
+  .hero-left { flex: 1; min-width: 280px; }
+  .hero h1 { margin: 0; font-size: 24px; letter-spacing: -0.02em; }
+  .hero-meta { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .pills span { font-size: 12px; background: var(--surface-2); border: 1px solid var(--border); padding: 4px 10px; border-radius: 8px; color: var(--text); }
+  .ring-box { position: relative; width: 112px; height: 112px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .ring-box svg { transform: rotate(-90deg); width: 112px; height: 112px; }
+  .ring-val { position: absolute; text-align: center; }
+  .ring-val .num { font-size: 32px; font-weight: 800; color: $scoreColor; line-height: 1; }
+  .ring-val .lbl { font-size: 11px; font-weight: 700; color: $scoreColor; margin-top: 4px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin: 18px 0 6px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; box-shadow: var(--shadow); }
+  .kpi .k { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .kpi .v { font-size: 22px; font-weight: 800; margin-top: 5px; font-variant-numeric: tabular-nums; }
+  .kpi .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  section { scroll-margin-top: 66px; }
+  h2 { font-size: 16px; font-weight: 700; margin: 26px 0 11px; display: flex; align-items: center; gap: 8px; }
+  h2::before { content: ""; width: 4px; height: 16px; border-radius: 4px; background: var(--accent); display: inline-block; }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; box-shadow: var(--shadow); overflow-x: auto; }
+  .alert { display: flex; gap: 12px; padding: 13px 16px; border-radius: 12px; margin-bottom: 10px; border: 1px solid; }
+  .alert .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; flex-shrink: 0; }
+  .alert b { font-size: 13px; display: block; }
+  .alert p { margin: 2px 0 0; font-size: 13.5px; }
+  .alert.bad { background: var(--bad-bg); border-color: var(--bad-bd); } .alert.bad .dot { background: var(--bad); } .alert.bad b { color: var(--bad); }
+  .alert.warn { background: var(--warn-bg); border-color: var(--warn-bd); } .alert.warn .dot { background: var(--warn); } .alert.warn b { color: var(--warn); }
+  .alert.ok { background: var(--ok-bg); border-color: var(--ok-bd); } .alert.ok .dot { background: var(--ok); } .alert.ok b { color: var(--ok); }
+  .bar-row { margin-bottom: 14px; } .bar-row:last-child { margin-bottom: 0; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; }
+  .bar-track { height: 11px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 99px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #334155; }
-  th { color: #94a3b8; font-weight: 600; } td.num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
-  small { color: #94a3b8; font-size: 11px; }
-  .badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; }
-  .badge.ok { background: rgba(16,185,129,.2); color: #34d399; } .badge.warn { background: rgba(245,158,11,.2); color: #fbbf24; } .badge.bad { background: rgba(239,68,68,.2); color: #f87171; }
-  .foot { text-align: center; color: #64748b; font-size: 12px; margin-top: 24px; }
-</style></head><body><div class="wrap">
-  <div class="hero">
-    <div>
-      <div style="font-size:22px;font-weight:800;">WinDoctor v$($script:AppVersion) 全维度电脑体检报告</div>
-      <div style="color:#94a3b8;font-size:13px;margin-top:4px;">设备: $(Esc-Html $St.Model) ($(if($St.IsLaptop){'笔记本'}else{'台式机'})) ｜ 时间: $(Get-Date -Format 'yyyy-MM-dd HH:mm')</div>
-      <div style="color:#94a3b8;font-size:13px;">CPU: $(Esc-Html $St.CpuName) ｜ 内存: $($St.TotalRamGB) GB ｜ 网络: $(Esc-Html $St.NetSummary)</div>
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  tr:last-child td { border-bottom: none; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; background: var(--surface-2); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+  .mono { font-family: Consolas, ui-monospace, monospace; font-size: 12px; }
+  .muted { color: var(--muted); }
+  small { color: var(--muted); font-size: 11.5px; word-break: break-all; }
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok-bd); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-bd); }
+  .badge.bad { background: var(--bad-bg); color: var(--bad); border: 1px solid var(--bad-bd); }
+  .pill-type { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-family: Consolas, monospace; }
+  .filter-bar { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+  .fbtn { cursor: pointer; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); border-radius: 99px; padding: 4px 12px; font-size: 12px; font-weight: 600; font-family: inherit; }
+  .fbtn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .tips-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); }
+  .copy-btn { cursor: pointer; font-size: 12px; font-family: Consolas, monospace; padding: 4px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+  .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .foot { text-align: center; color: var(--muted); font-size: 12px; margin-top: 30px; }
+  @media print { .topbar, .filter-bar, .tips-row { display: none !important; } body { background: #fff; color: #000; } .panel, .hero, .kpi { box-shadow: none; break-inside: avoid; } }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="topbar-in">
+    <div class="brand">🩺 WinDoctor <span class="ver">v$($script:AppVersion)</span></div>
+    <nav class="nav">
+      <a href="#sec-findings">结论</a>
+      <a href="#sec-disk">磁盘</a>
+      <a href="#sec-procs">进程Top10</a>
+      <a href="#sec-browser">浏览器</a>
+      <a href="#sec-errors">日志</a>
+      <a href="#sec-clean">垃圾</a>
+      <a href="#sec-migrate">大目录搬家</a>
+      <a href="#sec-startup">自启服务</a>
+    </nav>
+    <div class="actions">
+      <button class="btn" onclick="toggleTheme()">🌓 切换明暗</button>
+      <button class="btn" onclick="window.print()">🖨️ 导出 PDF</button>
     </div>
-    <div><div class="score">$($St.Score)</div><div class="score-sub">$scoreLabel</div></div>
   </div>
-  <div class="grid">
-    <div class="kpi"><div class="k">C 盘剩余空间</div><div class="v">$($St.CFreeGB) GB ($($St.CFreePct)%)</div></div>
-    <div class="kpi"><div class="k">一键可清纯垃圾</div><div class="v">约 $($St.TotalSafeCleanGB) GB</div></div>
-    <div class="kpi"><div class="k">可软链迁出大目录</div><div class="v">约 $($St.TotalMigGB) GB</div></div>
-    <div class="kpi"><div class="k">建议停用自启/服务</div><div class="v">$($St.DisableCount) 项</div></div>
+</div>
+
+<div class="wrap">
+  <div class="hero">
+    <div class="hero-left">
+      <h1>电脑全维度健康体检报告</h1>
+      <div class="hero-meta">计算机名: $env:COMPUTERNAME ｜ 体检时间: $(Get-Date -Format 'yyyy-MM-dd HH:mm') ｜ 纯只读检测，未改动任何文件</div>
+      <div class="pills">$pillsHtml</div>
+    </div>
+    <div class="ring-box">
+      <svg viewBox="0 0 100 100">
+        <circle cx="50" cy="50" r="42" fill="none" stroke="var(--border)" stroke-width="9"/>
+        <circle cx="50" cy="50" r="42" fill="none" stroke="$scoreColor" stroke-width="9" stroke-linecap="round" stroke-dasharray="$ringCirc" stroke-dashoffset="$ringOffset"/>
+      </svg>
+      <div class="ring-val"><div class="num">$($St.Score)</div><div class="lbl">$scoreLabel</div></div>
+    </div>
   </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="k">C 盘剩余空间</div><div class="v">$($St.CFreeGB) GB</div><div class="s">可用占比 $($St.CFreePct)%</div></div>
+    <div class="kpi"><div class="k">一键可清纯垃圾</div><div class="v">约 $($St.TotalSafeCleanGB) GB</div><div class="s">另回收站 $($St.CRecycleGB) GB</div></div>
+    <div class="kpi"><div class="k">可软链迁出大目录</div><div class="v">约 $($St.TotalMigGB) GB</div><div class="s">共 $($St.MigCandidates.Count) 个安全候选</div></div>
+    <div class="kpi"><div class="k">建议停用自启/服务</div><div class="v">$($St.DisableCount) 项</div><div class="s">含注册表/任务/UWP/服务</div></div>
+  </div>
+
   $diffHtml
-  <h2>自动诊断结论（按优先级排序）</h2>$findingHtml
-  <h2>磁盘分区空间</h2><div class="panel">$volHtml</div>
-  <h2>浏览器深度体检（Edge / Chrome）</h2><div class="panel"><table><tr><th>浏览器</th><th>实时内存</th><th>磁盘膨胀</th><th>扩展数</th></tr>$browserRows</table></div>
-  <h2>近 14 天硬件 / 驱动 / 蓝屏关键报错</h2><div class="panel"><table><tr><th>来源</th><th>事件 ID</th><th style="text-align:right">次数</th><th>最新时间</th></tr>$errRows</table></div>
-  <h2>C 盘可直接清理纯垃圾</h2><div class="panel"><table><tr><th>项目</th><th style="text-align:right">体积</th><th>安全性</th></tr>$cleanRows</table></div>
-  <h2>C 盘可安全软链迁出大目录（菜单按 [M]）</h2><div class="panel"><table><tr><th>目录与路径</th><th>说明</th><th style="text-align:right">体积</th><th>提示</th></tr>$migRows</table></div>
-  <h2>开机自启、计划任务与第三方常驻服务分级（菜单按 [3]）</h2><div class="panel"><table><tr><th>名称</th><th>类型</th><th>建议</th></tr>$startRows</table></div>
-  <div class="foot">WinDoctor v$($script:AppVersion) 全只读体检报告 ｜ 回到窗口按 [1] 一键安全优化，按 [M] 进入空间搬家中心，按 [9] 生成前后对比，按 [R] 随时一键还原。</div>
-</div></body></html>
+
+  <section id="sec-findings">
+    <h2>核心诊断结论（按优先级排序）</h2>
+    $findingHtml
+  </section>
+
+  <section id="sec-disk">
+    <h2>磁盘分区空间</h2>
+    <div class="panel">$volHtml</div>
+  </section>
+
+  <section id="sec-procs">
+    <h2>最吃内存进程 Top 10（谁在拖慢电脑一目了然）</h2>
+    <div class="panel"><table><thead><tr><th>进程名</th><th>数量</th><th style="text-align:right">内存占用</th><th style="text-align:right">累计 CPU</th></tr></thead><tbody>$procRamRows</tbody></table></div>
+  </section>
+
+  <section id="sec-browser">
+    <h2>浏览器深度体检（Edge / Chrome）</h2>
+    <div class="panel">
+      <table><thead><tr><th>浏览器</th><th>实时内存拆解</th><th>磁盘缓存 / Service Worker</th><th style="text-align:right">已装扩展</th></tr></thead><tbody>$browserRows</tbody></table>
+      <div class="tips-row">
+        <span style="font-size:12px;color:var(--muted);align-self:center;">快捷整理地址（点击复制后贴到浏览器地址栏）：</span>
+        <button class="copy-btn" onclick="copyText(this,'edge://extensions')">edge://extensions</button>
+        <button class="copy-btn" onclick="copyText(this,'edge://settings/system')">edge://settings/system</button>
+        <button class="copy-btn" onclick="copyText(this,'edge://serviceworker-internals')">edge://serviceworker-internals</button>
+        <button class="copy-btn" onclick="copyText(this,'chrome://extensions')">chrome://extensions</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="sec-errors">
+    <h2>近 14 天硬件 / 显卡 / 驱动 / 蓝屏关键日志</h2>
+    <div class="panel"><table><thead><tr><th>事件来源</th><th>事件 ID</th><th style="text-align:right">次数</th><th>最新时间</th></tr></thead><tbody>$errRows</tbody></table></div>
+  </section>
+
+  <section id="sec-clean">
+    <h2>C 盘可直接清理纯垃圾（绝不动个人文件与密码）</h2>
+    <div class="panel"><table><thead><tr><th>项目</th><th style="text-align:right">体积</th><th>安全性</th></tr></thead><tbody>$cleanRows</tbody></table></div>
+  </section>
+
+  <section id="sec-migrate">
+    <h2>C 盘可安全软链迁出大目录（菜单按 [M] 进入搬家中心）</h2>
+    <div class="panel"><table><thead><tr><th>目录与路径</th><th>说明</th><th style="text-align:right">体积</th><th>迁移提示</th></tr></thead><tbody>$migRows</tbody></table></div>
+  </section>
+
+  <section id="sec-startup">
+    <h2>开机自启、计划任务、UWP 与第三方常驻服务分级（菜单按 [3]）</h2>
+    <div class="panel">
+      <div class="filter-bar">
+        <button class="fbtn active" onclick="filterCat(this,'ALL')">全部</button>
+        <button class="fbtn" onclick="filterCat(this,'建议停用')">仅看建议停用</button>
+        <button class="fbtn" onclick="filterCat(this,'需确认')">仅看需确认</button>
+        <button class="fbtn" onclick="filterCat(this,'保留')">仅看保留</button>
+      </div>
+      <table id="tbl-start"><thead><tr><th>名称</th><th>来源类型</th><th>智能建议</th></tr></thead><tbody>$startRows</tbody></table>
+    </div>
+  </section>
+
+  <div class="foot">WinDoctor v$($script:AppVersion) 全只读体检报告 ｜ 回到窗口按 <b>[1]</b> 一键安全优化，按 <b>[M]</b> 进入空间搬家中心，按 <b>[5]</b> 测速与网络优化，按 <b>[9]</b> 生成前后对比，按 <b>[R]</b> 随时一键还原。</div>
+</div>
+
+<script>
+function toggleTheme() {
+  var h = document.documentElement;
+  h.setAttribute('data-theme', h.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+}
+function filterCat(btn, cat) {
+  document.querySelectorAll('.fbtn').forEach(function(b){ b.classList.remove('active'); });
+  btn.classList.add('active');
+  document.querySelectorAll('#tbl-start tbody tr[data-cat]').forEach(function(tr){
+    tr.style.display = (cat === 'ALL' || tr.getAttribute('data-cat') === cat) ? '' : 'none';
+  });
+}
+function copyText(btn, txt) {
+  function done() {
+    var old = btn.textContent; btn.textContent = '✓ 已复制 ' + txt;
+    setTimeout(function(){ btn.textContent = old; }, 1600);
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(done).catch(function(){ fallbackCopy(txt); done(); });
+  } else { fallbackCopy(txt); done(); }
+}
+function fallbackCopy(txt) {
+  var ta = document.createElement('textarea');
+  ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); } catch(e) {}
+  document.body.removeChild(ta);
+}
+</script>
+</body>
+</html>
 "@
     $html | Set-Content -Path $ReportHtml -Encoding UTF8
 }
@@ -287,6 +495,60 @@ function Run-FullDiagnosis {
     $st.IsLaptop = $isLaptop; $st.IsX3D = $isX3D; $st.TotalRamGB = $totRam; $st.RamPct = $ramPct
     $st.Model = "$($cs.Manufacturer) $($cs.Model)".Trim(); $st.CpuName = $cpu.Name.Trim()
     $st.DataDrive = Get-BestDataDrive
+
+    # 内存通道/插槽与频率拓扑检测
+    $dimms = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue)
+    if ($dimms.Count -gt 0) {
+        $spd = ($dimms | Select-Object -First 1).ConfiguredClockSpeed
+        if (-not $spd) { $spd = ($dimms | Select-Object -First 1).Speed }
+        $szEach = [math]::Round($dimms[0].Capacity / 1GB, 0)
+        $chan = if ($dimms.Count -ge 2) { '双通道/多条' } else { '单通道' }
+        $st.RamTopology = "$($dimms.Count)x${szEach}GB @ ${spd}MT/s ($chan)"
+        if ($dimms.Count -eq 1 -and $totRam -le 17) {
+            $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="检测到内存为单条单通道 ($($st.RamTopology))，核显与部分游戏性能会受限，加装同规格内存组双通道提升明显。" })
+        }
+    } else { $st.RamTopology = "${totRam} GB" }
+
+    # CPU 温度与近 30 天固件降频检测
+    $tz = Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction SilentlyContinue | Select-Object -First 1
+    $cpuTemp = if ($tz -and $tz.HighPrecisionTemperature -gt 2731) { [math]::Round($tz.HighPrecisionTemperature / 10 - 273.15, 1) } else { 0 }
+    $throtCnt = 0
+    try { $throtCnt = (Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Processor-Power'; Id=37; StartTime=(Get-Date).AddDays(-30)} -MaxEvents 30 -ErrorAction Stop | Measure-Object).Count } catch { $throtCnt = 0 }
+    $st.CpuTempC = $cpuTemp; $st.ThrottleCount = $throtCnt
+    if ($cpuTemp -ge 85 -or $throtCnt -ge 5) {
+        $score -= 6
+        $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="散热预警：当前温度 ${cpuTemp}°C，近 30 天触发 ${throtCnt} 次过热/功耗降频，建议给风扇清灰或更换硅脂。" })
+    }
+
+    # Top 10 高内存进程采样
+    $st.TopRamProcs = @(Get-Process -ErrorAction SilentlyContinue | Group-Object ProcessName | ForEach-Object {
+        [PSCustomObject]@{ Name=$_.Name; Cnt=$_.Count; RamMB=[math]::Round(($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB, 0); CpuSec=[math]::Round(($_.Group | Measure-Object CPU -Sum).Sum, 0) }
+    } | Sort-Object RamMB -Descending | Select-Object -First 10)
+
+    # 扫描 DriverStore 中已被新版取代的旧显卡/无线/蓝牙驱动包（只读，供菜单 [2] 按需清理）
+    $oldDrvPacks = New-Object System.Collections.Generic.List[object]
+    $pnpRaw = (pnputil /enum-drivers 2>$null) -join "`n"
+    $drvGroups = @{}
+    foreach ($blk in ($pnpRaw -split "`n`n")) {
+        if ($blk -match 'Original Name:\s*(iigd_dch|nv_disp\w*|netwtw\w*|ibtusb|u0\d+)\.inf') {
+            $orig = ($matches[1] + '.inf').ToLower()
+            $pub  = if ($blk -match 'Published Name:\s*(\S+)') { $matches[1] } else { '' }
+            $verL = if ($blk -match 'Driver Version:\s*(\d{2}/\d{2}/\d{4})\s+(\S+)') { [PSCustomObject]@{ Date=[datetime]::ParseExact($matches[1],'MM/dd/yyyy',$null); Ver=$matches[2]; Raw="$($matches[1]) $($matches[2])" } } else { $null }
+            if ($pub -and $verL) {
+                if (-not $drvGroups.ContainsKey($orig)) { $drvGroups[$orig] = New-Object System.Collections.Generic.List[object] }
+                $drvGroups[$orig].Add([PSCustomObject]@{ Published=$pub; Original=$orig; Date=$verL.Date; Version=$verL.Raw })
+            }
+        }
+    }
+    foreach ($kv in $drvGroups.GetEnumerator()) {
+        if ($kv.Value.Count -gt 1) {
+            $sorted = @($kv.Value | Sort-Object Date -Descending)
+            $newestDate = $sorted[0].Date
+            # 仅标记日期明显早于最新版（> 60天）的旧包，绝不删同版本多设备 INF
+            $sorted | Where-Object { ($newestDate - $_.Date).TotalDays -gt 60 } | ForEach-Object { $oldDrvPacks.Add($_) }
+        }
+    }
+    $st.OldDriverPacks = $oldDrvPacks
 
     $schemeStr = (powercfg /getactivescheme 2>$null) -join ''
     $activeGuid = if ($schemeStr -match '([0-9a-fA-F-]{36})') { $matches[1] } else { '' }
@@ -420,8 +682,8 @@ function Run-FullDiagnosis {
     # --- 维度 4：浏览器深度体检（内存拆解 + Service Worker + 扩展数） ---
     $browserAudit = New-Object System.Collections.Generic.List[object]
     foreach ($b in @(
-        @{ Name='Edge';   Proc='msedge'; Root="$env:LOCALAPPDATA\Microsoft\Edge\User Data" },
-        @{ Name='Chrome'; Proc='chrome'; Root="$env:LOCALAPPDATA\Google\Chrome\User Data" }
+        @{ Name='Edge';   Proc='msedge'; Scheme='edge';   Root="$env:LOCALAPPDATA\Microsoft\Edge\User Data" },
+        @{ Name='Chrome'; Proc='chrome'; Scheme='chrome'; Root="$env:LOCALAPPDATA\Google\Chrome\User Data" }
     )) {
         if (-not (Test-Path $b.Root)) { continue }
         $bps = Get-CimInstance Win32_Process -Filter "Name='$($b.Proc).exe'" -ErrorAction SilentlyContinue
@@ -434,7 +696,7 @@ function Run-FullDiagnosis {
         $browserAudit.Add([PSCustomObject]@{ Name=$b.Name; Procs=($bps | Measure-Object).Count; TotalMB=$totMB; ExtMB=$extMB; CacheMB=$cMB; SwMB=$swMB; ExtCount=$extCnt })
         if ($extMB -ge 400 -or $extCnt -ge 15) {
             $score -= 4
-            $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="$($b.Name) 装了 $extCnt 个扩展（实时占 ${extMB} MB 内存）且 Service Worker 占 ${swMB} MB，建议打开 $($b.Proc)://extensions 精简。" })
+            $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="$($b.Name) 装了 $extCnt 个扩展（实时占 ${extMB} MB 内存）且 Service Worker 占 ${swMB} MB，建议打开 $($b.Scheme)://extensions 精简。" })
         }
     }
     $st.BrowserAudit = $browserAudit
@@ -457,6 +719,30 @@ function Run-FullDiagnosis {
     $taskRegex = '^(QuarkUpdaterTask.*|PlatformExperiencesHelper_.*|RunPlatformExperienceHelper_.*|OneDrive (Startup|Standalone Update|Reporting) Task-.*|WPS.*Update.*|Sogou.*|Baidu.*Update.*|Adobe.*Updater.*)$'
     Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' -and $_.TaskName -match $taskRegex } | ForEach-Object {
         $allCtrl.Add([PSCustomObject]@{ Type='Task'; Category='建议停用'; Name="$($_.TaskPath)$($_.TaskName)"; Cmd=$_.TaskName; Path=$_.TaskPath; Admin=$false })
+    }
+    # 启动文件夹快捷方式 (.lnk) 扫描（用户级 + 公共启动文件夹）
+    foreach ($sfSpec in @(
+        @{ Dir="$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup"; Admin=$false },
+        @{ Dir="$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup"; Admin=$true }
+    )) {
+        if (-not (Test-Path $sfSpec.Dir)) { continue }
+        $wsh = New-Object -ComObject WScript.Shell
+        Get-ChildItem $sfSpec.Dir -Filter '*.lnk' -ErrorAction SilentlyContinue | ForEach-Object {
+            $tgt = try { $wsh.CreateShortcut($_.FullName).TargetPath } catch { $_.Name }
+            $cat = Classify-StartupItem $_.BaseName $tgt
+            $allCtrl.Add([PSCustomObject]@{ Type='StartupLnk'; Category=$cat; Name=$_.Name; Cmd=$tgt; Path=$_.FullName; Admin=$sfSpec.Admin })
+        }
+    }
+    # UWP / 商店应用开机自启扫描
+    Get-ChildItem 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData' -ErrorAction SilentlyContinue | ForEach-Object {
+        $appPkg = $_.PSChildName
+        Get-ChildItem $_.PSPath -ErrorAction SilentlyContinue | ForEach-Object {
+            $stVal = (Get-ItemProperty $_.PSPath -Name 'State' -ErrorAction SilentlyContinue).State
+            if ($stVal -eq 2) {
+                $cat = Classify-StartupItem $appPkg $_.PSChildName
+                $allCtrl.Add([PSCustomObject]@{ Type='UWP'; Category=$cat; Name="$($appPkg -replace '_.*','')/$($_.PSChildName)"; Cmd=$appPkg; Path=$_.PSPath; Admin=$false })
+            }
+        }
     }
     # 动态扫描非微软第三方自动启动运行服务（核心升级！）
     Get-CimInstance Win32_Service | Where-Object {
@@ -507,7 +793,11 @@ function Run-FullDiagnosis {
         @{ Id='AMDCache';   Name='AMD 解压残留 (C:\AMD)';             Path='C:\AMD';                                           Admin=$true;  Mode='RemoveDir' },
         @{ Id='WinUpd';     Name='Windows 更新下载缓存';              Path='C:\Windows\SoftwareDistribution\Download';         Admin=$true;  Mode='CleanDir' },
         @{ Id='DelivOpt';   Name='Windows 传递优化缓存';              Path='C:\Windows\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache'; Admin=$true; Mode='CleanDir' },
-        @{ Id='WinRE';      Name='系统升级残留 (C:\$WinREAgent)';     Path='C:\$WinREAgent';                                   Admin=$true;  Mode='RemoveDir' }
+        @{ Id='WinRE';      Name='系统升级残留 (C:\$WinREAgent)';     Path='C:\$WinREAgent';                                   Admin=$true;  Mode='RemoveDir' },
+        @{ Id='WpsCache';   Name='WPS 扩展/升级纯缓存';               Path="$env:APPDATA\kingsoft\wps\addons\pool";            Admin=$false; Mode='CleanDir' },
+        @{ Id='JianyingTmp';Name='剪映临时渲染缓存';                  Path="$env:LOCALAPPDATA\JianyingPro\User Data\Cache\temp"; Admin=$false; Mode='CleanDir' },
+        @{ Id='CloudMusic'; Name='网易云音乐纯缓存';                  Path="$env:LOCALAPPDATA\NetEase\CloudMusic\Cache";       Admin=$false; Mode='CleanDir' },
+        @{ Id='QQMusic';    Name='QQ 音乐纯缓存';                     Path="$env:LOCALAPPDATA\Tencent\QQMusic\Cache";          Admin=$false; Mode='CleanDir' }
     )) {
         $gb = Get-RoboGB $sc.Path
         if ($gb -ge 0.05) { $cleanList.Add([PSCustomObject]@{ Id=$sc.Id; Name=$sc.Name; Path=$sc.Path; GB=$gb; Admin=$sc.Admin; Mode=$sc.Mode }) }
@@ -553,6 +843,19 @@ function Run-FullDiagnosis {
         $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="台式机休眠文件 C:\hiberfil.sys 白占 $($st.HiberGB) GB，可在菜单 [4] 安全关闭。" })
     }
     if ($isLaptop) {
+        $batXml = Join-Path $BackupDir 'battery.xml'
+        powercfg /batteryreport /xml /output $batXml 2>$null | Out-Null
+        if (Test-Path $batXml) {
+            [xml]$bx = Get-Content $batXml -Raw
+            $b = $bx.BatteryReport.Batteries.Battery | Select-Object -First 1
+            if ($b -and [double]$b.DesignCapacity -gt 0) {
+                $hp = [math]::Round(([double]$b.FullChargeCapacity / [double]$b.DesignCapacity) * 100, 1)
+                $st.BatterySummary = "健康度 ${hp}% (循环 $($b.CycleCount) 次)"
+                if ($hp -lt 70) {
+                    $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="电池物理健康度已降至 ${hp}%（循环 $($b.CycleCount) 次），不插电续航缩短属正常电池老化。" })
+                }
+            }
+        }
         $slpQ = (powercfg /q SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 29f6c1db-86da-48c5-9fdb-f2b67b1f44da 2>$null | Select-String '直流|DC') -join ''
         $hibQ = (powercfg /q SCHEME_CURRENT 238c9fa8-0aad-41ed-83f4-97be242c8f20 9d7815a6-7ee4-497e-8888-515a05f02364 2>$null | Select-String '直流|DC') -join ''
         $dcSleep = if ($slpQ -match '0x([0-9a-fA-F]+)') { [Convert]::ToInt32($matches[1], 16) } else { -1 }
@@ -660,10 +963,10 @@ while ($true) {
     } else {
         Write-Host "  [M] Windows 存储感知与保存位置设置" -ForegroundColor Magenta
     }
-    Write-Host "  [2] 精细清理 C 盘垃圾 / 全浏览器纯缓存 / 回收站 / DISM 瘦身"
+    Write-Host "  [2] 精细清理 C 盘垃圾 / 常用软件与浏览器纯缓存 / 旧驱动包 / 回收站 / DISM 瘦身"
     Write-Host ("  [3] 自启、计划任务与第三方常驻服务自由勾选（共 {0} 项，建议停用 {1} 项）" -f $state.AllControlItems.Count, $state.DisableCount)
     Write-Host ("  [4] 性能、输入防卡顿与电源调优（外接键鼠USB防断电 / {0}{1}）" -f $(if($state.IsLaptop){'防书包发烫'}else{"台式机休眠($($state.HiberGB)GB)"}), $(if($state.PageFileOnC -and $state.DataDrive){" / 迁虚拟内存至 $($state.DataDrive)"}else{''}))
-    Write-Host "  [5] 网络深度优化（Wi-Fi 5GHz / 有线关EEE / 可选DNS提速，全带20秒断网自动回滚）"
+    Write-Host "  [5] 网络深度优化与测速（Wi-Fi 5GHz / 有线关EEE / DNS提速[20s回滚] / 4秒Bufferbloat实测）"
     if ($state.ContextBloat.Count -gt 0) {
         Write-Host ("  [6] 精简资源管理器右键冗余菜单（检出 {0} 项第三方扩展）" -f $state.ContextBloat.Count)
     }

@@ -3,6 +3,13 @@
 All notable changes to **WinDoctor** will be documented in this file.  
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-30
+### Added
+- **全新升级可视化 HTML 报告 (`[H]`)**：SVG 环形健康评分仪表盘、一键明暗主题切换、顶栏锚点导航、一键导出 PDF (`@media print`)、自启/服务分类筛选器、以及浏览器快捷键一键复制按钮。
+- **更深入的硬件与负载体检**：新增**内存单/双通道与频率检测**、**CPU 实时温度与近 30 天固件降频检测**、**笔记本电池健康度与循环次数**、以及 **Top 10 高内存 & 累计 CPU 进程排行榜**。
+- **网络满载延迟实测 (`[5] -> [b]`)**：新增 4 秒国内 CDN 宽带测速 + 下载期间 Bufferbloat 延迟恶化实测与 A/B/C/D 自动评级。
+- **无死角自启与深度清理**：自启扫描补齐 **用户/公共启动文件夹 (`.lnk`)** 与 **UWP 商店应用自启**（均支持一键回滚）；清理列表新增 WPS / 剪映 / 网易云 / QQ 音乐纯缓存，以及 **`[2]` 可选清理 `DriverStore` 已被新版取代的旧显卡/无线/蓝牙驱动包**。
+
 ## [1.0.0] - 2026-12-30
 ### Added
 - **8-Dimension Read-Only Diagnostic Engine (`WinDoctor.ps1`)**:
