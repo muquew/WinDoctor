@@ -1,0 +1,12 @@
+# WinDoctor runtime backups, reports and logs
+WinDoctor_Backups/
+WinDoctor_Backup_*/
+*.log
+*.tmp
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

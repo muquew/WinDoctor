@@ -1,0 +1,37 @@
+name: Release Portable ZIP
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run smoke tests before packaging
+        shell: powershell
+        run: |
+          .\tests\Invoke-SmokeTest.ps1
+
+      - name: Package portable WinDoctor ZIP
+        shell: powershell
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $stage = Join-Path $env:RUNNER_TEMP "WinDoctor-$tag"
+          New-Item -ItemType Directory -Path "$stage\src" -Force | Out-Null
+          Copy-Item "WinDoctor.bat", "WinDoctor.ps1", "README.md", "LICENSE", "CHANGELOG.md" $stage
+          Copy-Item "src\*.ps1" "$stage\src\"
+          Compress-Archive -Path "$stage\*" -DestinationPath "WinDoctor-$tag-Portable.zip" -Force
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: WinDoctor-*-Portable.zip
+          generate_release_notes: true

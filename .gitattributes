@@ -1,0 +1,8 @@
+# Enforce Windows CRLF for Batch and PowerShell scripts so cmd.exe and Windows PowerShell 5.1 never break after clone/ZIP download
+* text=auto
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
