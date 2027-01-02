@@ -15,7 +15,8 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $PsFiles = @(
     (Join-Path $RepoRoot 'WinDoctor.ps1'),
     (Join-Path $RepoRoot 'src\WinDoctor_Actions.ps1'),
-    (Join-Path $RepoRoot 'src\WinDoctor_Migrate.ps1')
+    (Join-Path $RepoRoot 'src\WinDoctor_Migrate.ps1'),
+    (Join-Path $RepoRoot 'src\WinDoctor_Drivers.ps1')
 )
 
 Write-Host "=== [1/3] UTF-8 BOM & PowerShell 5.1 语法检验 ===" -ForegroundColor Cyan

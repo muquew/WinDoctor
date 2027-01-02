@@ -64,9 +64,10 @@ flowchart LR
 
 ---
 
-## 6. `DriverStore` 旧驱动包安全瘦身护栏 (`[2]`)
+## 6. 官方驱动中心与 `DriverStore` 安全护栏 (`[D]` / `[2]`)
 
-清理 `DriverStore` 驱动仓库时若误删正在使用的驱动会导致显卡或网卡失效，因此 WinDoctor 强制施加 3 重约束：
-1. **绝不在 `[1]` 一键优化中自动执行**，仅可在 `[2]` 精细清理中由用户查看清单后手动输入 `y` 确认。
-2. **同源最新版本校验**：解析 `pnputil /enum-drivers`，仅当同一原始 INF 文件存在**更新版本**时，才将旧版本列为候选。
-3. **60 天宽限期**：旧包驱动日期必须比当前最新版早 **60 天以上**，且调用 `pnputil /delete-driver`（不加 `/force` 强制删除），Windows 内核会二次拒绝删除任何仍在设备树中绑定的驱动包。
+WinDoctor **严禁**从第三方非官方驱动库抓包，也**严禁**静默强制卸载当前设备正在使用的核心驱动。驱动更新与清理严格遵循 4 重护栏：
+1. **100% 官方源**：`[D] -> [a]` 仅调用微软原生 `Microsoft.Update.Session` COM 接口下载并安装微软签名驱动；`[D] -> [b]` 仅调用微软 `winget` 安装芯片原厂官方助手（如 `Intel.IntelDriverAndSupportAssistant`）或打开 Intel / NVIDIA / AMD / 笔记本品牌官网。
+2. **更新前全量可回滚备份**：`[D] -> [c]` 支持一键调用原生 `Export-WindowsDriver` 导出本机全部第三方健康驱动，并自动生成 `rollback_drivers_admin.ps1`（`pnputil /add-driver ... /install`）。
+3. **更新完一键卸载助手不留后台**：`[D] -> [d]` 自动识别已安装的 Intel DSA / Intel CIP 及常见第三方驱动软件，弹窗打勾后调用其官方卸载程序（`winget uninstall` / `msiexec /x`）干净卸除。
+4. **`DriverStore` 旧包清理三重约束**：绝不在 `[1]` 自动执行；仅当同一原始 INF 存在更新版本且旧包早于最新版 **60 天以上** 时才列入弹窗清单；调用 `pnputil /delete-driver` **绝不加 `/force`**，由 Windows 内核二次拒绝删除仍在使用的驱动包。

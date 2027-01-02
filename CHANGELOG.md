@@ -3,6 +3,15 @@
 All notable changes to **WinDoctor** will be documented in this file.  
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2027-01-02
+### Added
+- **全新 `[D]` 官方驱动更新、装前备份与助手卸载中心 (`src/WinDoctor_Drivers.ps1`)**：
+  - 核心硬件驱动台账一览（显卡 / 无线网卡 / 有线网卡 / 蓝牙 / 声卡当前版本、日期与老化评级）。
+  - **`[D] -> [a]` 微软 Windows Update 官方驱动更新**：调用系统原生 `Microsoft.Update.Session` 扫描官方签名驱动，弹窗打勾即可自动下载并安装。
+  - **`[D] -> [b]` 芯片原厂官方更新助手直达**：按本机硬件自动匹配——Intel 硬件支持通过系统 `winget` 一键安装官方 `Intel Driver & Support Assistant`（或打开 `intel.cn` 官网），NVIDIA / AMD / 笔记本品牌自动匹配官方驱动页。
+  - **`[D] -> [c]` 装前一键备份当前健康驱动 (`Export-WindowsDriver`) + 自动生成还原脚本**，以及装后弹窗打勾清理 `DriverStore` 闲置旧驱动包。
+  - **`[D] -> [d]` 驱动更新完成后一键扫描并卸载临时官方更新助手**（如 Intel DSA / Intel CIP 及常见第三方驱动软件），彻底不留常驻后台服务。
+
 ## [1.1.1] - 2026-12-30
 ### Added
 - **原生弹窗复选框自选清单 (`Show-CheckPicker`)**：零第三方依赖，所有列表型操作（`[M] -> [a]` 个人库原生搬家、`[M] -> [b]` 大目录软链迁移、`[2]` 精细清理与旧驱动包、`[3]` 自启/任务/UWP/服务、`[6]` 右键菜单扩展）全部升级为**可视化打勾选择窗口**（支持「仅选推荐项 / 全选 / 全不选 / 实时计数」，无桌面环境自动平滑回退终端输入）。工具只给分类建议，最终全由用户打勾决定。

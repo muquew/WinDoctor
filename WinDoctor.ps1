@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    WinDoctor v1.1.1 - 自适应 Windows 10/11 智能体检、安全性能优化与 C 盘空间搬家工具
+    WinDoctor v1.2.0 - 自适应 Windows 10/11 智能体检、安全性能优化、官方驱动中心与 C 盘空间搬家工具
 .DESCRIPTION
     零依赖、全可逆、无需 AI 辅助，独立适配任意台式机/笔记本/游戏/办公/开发电脑：
     [8 大完整诊断维度]
@@ -20,7 +20,7 @@ param(
     [switch]$Version
 )
 
-$script:AppVersion = '1.1.1'
+$script:AppVersion = '1.2.0'
 if ($Version) {
     Write-Output "WinDoctor v$($script:AppVersion)"
     exit 0
@@ -84,8 +84,8 @@ function Invoke-Elevated([string]$ScriptPath) {
     }
 }
 
-# 加载模块（src\ 迁移中心 + 执行引擎）
-foreach ($mod in @('src\WinDoctor_Migrate.ps1','src\WinDoctor_Actions.ps1')) {
+# 加载模块（src\ 迁移中心 + 执行引擎 + 官方驱动中心）
+foreach ($mod in @('src\WinDoctor_Migrate.ps1','src\WinDoctor_Actions.ps1','src\WinDoctor_Drivers.ps1')) {
     $mp = Join-Path $ScriptRoot $mod
     if (Test-Path $mp) { . $mp }
 }
@@ -761,7 +761,7 @@ function Run-FullDiagnosis {
         $isRealGpu = $_.Name -notmatch 'Virtual|Basic|Remote|Parsec|ToDesk|GameViewer|Oray|DisplayLink'
         if ($isRealGpu -and $age -ge 2.0) {
             $score -= 8
-            $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="显卡「$($_.Name)」驱动已 ${age} 年未更新 ($($_.DriverDate.ToString('yyyy-MM')))，建议前往官网更新。" })
+            $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="显卡「$($_.Name)」驱动已 ${age} 年未更新 ($($_.DriverDate.ToString('yyyy-MM')))，可在菜单 [D] 用微软/原厂官方助手一键更新（装完可一键卸助手）。" })
         }
     }
     if ('WdDisplay4' -as [type]) {
@@ -839,7 +839,7 @@ function Run-FullDiagnosis {
     }
     if ($wlanNic) {
         $wAge = if ($wlanNic.DriverDate) { [math]::Round(((Get-Date) - [datetime]$wlanNic.DriverDate).TotalDays / 365.0, 1) } else { 0 }
-        if ($wAge -ge 2.0) { $score -= 6; $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="Wi-Fi 驱动已 ${wAge} 年未更新，若偶尔断流/丢包建议升级官方无线驱动。" }) }
+        if ($wAge -ge 2.0) { $score -= 6; $findings.Add([PSCustomObject]@{ Level='YELLOW'; Msg="Wi-Fi 驱动已 ${wAge} 年未更新，可在菜单 [D] 通过微软官方驱动更新或芯片原厂助手升级。" }) }
         $wInfo = netsh wlan show interfaces 2>$null
         $band = (($wInfo | Select-String 'Band|波段') -replace '.*:\s*','').Trim()
         if ($band -match '2\.4') {
@@ -1075,6 +1075,13 @@ function Run-FullDiagnosis {
         $score -= 15
         $findings.Add([PSCustomObject]@{ Level='RED'; Msg="Windows Defender 实时保护未开启（如无其他杀毒请务必开启）。" })
     }
+    if (Get-Command Get-InstalledDriverHelpers -ErrorAction SilentlyContinue) {
+        $drvHelpers = @(Get-InstalledDriverHelpers)
+        $st.DriverHelpers = $drvHelpers
+        if ($drvHelpers.Count -gt 0) {
+            $findings.Add([PSCustomObject]@{ Level='INFO'; Msg="检测到 $($drvHelpers.Count) 个临时驱动更新助手/驱动软件（$(($drvHelpers | ForEach-Object {$_.Name}) -join '、')），若驱动已更新完成可在菜单 [D] -> [d] 一键卸载不留后台。" })
+        }
+    }
 
     $st.Score = [math]::Max(10, $score)
     $st.Findings = $findings
@@ -1159,6 +1166,7 @@ while ($true) {
     } else {
         Write-Host "  [M] Windows 存储感知与保存位置设置" -ForegroundColor Magenta
     }
+    Write-Host "  [D] 官方驱动中心（微软驱动自动装 / Intel·NVIDIA·AMD 原厂助手 / 装前备份 / 装完卸助手）" -ForegroundColor Cyan
     Write-Host "  [2] 精细清理 C 盘垃圾 / 常用软件与浏览器纯缓存 / 旧驱动包 / 回收站 / DISM 瘦身"
     Write-Host ("  [3] 自启、计划任务与第三方常驻服务自由勾选（共 {0} 项，建议停用 {1} 项）" -f $state.AllControlItems.Count, $state.DisableCount)
     Write-Host ("  [4] 性能、输入防卡顿与电源调优（外接键鼠USB防断电 / {0}{1}）" -f $(if($state.IsLaptop){'防书包发烫'}else{"台式机休眠($($state.HiberGB)GB)"}), $(if($state.PageFileOnC -and $state.DataDrive){" / 迁虚拟内存至 $($state.DataDrive)"}else{''}))
@@ -1184,6 +1192,7 @@ while ($true) {
             }
         }
         'M' { Invoke-SmartJunctionMigrator -BackupDir $BackupDir }
+        'D' { Invoke-DriverCenter -State $state -BackupDir $BackupDir }
         '2' { Exec-CleanTargets $state $false }
         '3' {
             $all = @($state.AllControlItems | Sort-Object @{E={if($_.Category -eq '建议停用'){0}elseif($_.Category -eq '需确认'){1}else{2}}})
