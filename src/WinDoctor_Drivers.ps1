@@ -15,7 +15,8 @@ function Get-CoreDriverInventory {
     $seen = @{}
     $drvs = Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue | Where-Object {
         $_.DeviceClass -in @('DISPLAY','NET','BLUETOOTH','MEDIA') -and $_.DeviceName -and $_.DriverVersion -and
-        $_.DeviceName -notmatch 'WAN Miniport|Microsoft Kernel|Microsoft Streaming|Virtual|Remote|TAP-|ZeroTier|Clash|Mihomo|Sangfor|VNIC|VPN|Nahimic mirroring|Bluetooth Device \(|Microsoft Bluetooth|GameViewer|ToDesk|Oray|Parsec|Basic Display'
+        $_.DriverProviderName -ne 'Microsoft' -and
+        $_.DeviceName -notmatch 'WAN Miniport|Microsoft Kernel|Microsoft Streaming|Virtual|Remote|TAP-|ZeroTier|Clash|Mihomo|Sangfor|VNIC|VPN|Nahimic mirroring|GameViewer|ToDesk|Oray|Parsec|Basic Display|^Bluetooth Device|^Bluetooth LE Device|^Phone Call|^Phone Input|Service$|AVRCP|Hands-Free|A2DP|Headset|Object Push|Phonebook|Sim Access|Personal Area Network|RFCOMM|Generic Bluetooth'
     }
     foreach ($d in $drvs) {
         $key = "$($d.DeviceClass)|$($d.DeviceName)"
@@ -23,7 +24,7 @@ function Get-CoreDriverInventory {
         $seen[$key] = $true
         $cat = switch ($d.DeviceClass) {
             'DISPLAY'   { '显卡' }
-            'NET'       { if ($d.DeviceName -match 'Wi-Fi|Wireless|AX\d|AC\d|WLAN|802\.11') { '无线网卡' } else { '有线网卡' } }
+            'NET'       { if ($d.DeviceName -match 'Wi-Fi|Wireless|AX\d|AC\d|WLAN|802\.11|QCA\d') { '无线网卡' } else { '有线网卡' } }
             'BLUETOOTH' { '蓝牙' }
             'MEDIA'     { '声卡' }
             default     { $d.DeviceClass }
@@ -33,10 +34,11 @@ function Get-CoreDriverInventory {
             try {
                 $dt = [datetime]$d.DriverDate
                 $dtStr = $dt.ToString('yyyy-MM-dd')
+                if ($dtStr -eq '2006-06-21') { continue }
                 $ageYr = [math]::Round(((Get-Date) - $dt).TotalDays / 365.0, 1)
             } catch {}
         }
-        $stTxt = if ($ageYr -ge 4.0) { "较老 (${ageYr}年)" } elseif ($ageYr -ge 2.0) { "偏旧 (${ageYr}年)" } else { "较新 (${ageYr}年)" }
+        $stTxt = if ($ageYr -lt 2.0) { "较新 (${ageYr}年)" } elseif ($cat -eq '显卡') { "可查新版 (${ageYr}年)" } else { "稳定版 (${ageYr}年)" }
         $list.Add([PSCustomObject]@{
             Category=$cat; Device=$d.DeviceName.Trim(); Vendor=([string]$d.Manufacturer).Trim();
             Version=$d.DriverVersion; Date=$dtStr; AgeYr=$ageYr; Status=$stTxt
@@ -92,7 +94,8 @@ function Exec-WindowsUpdateDrivers([string]$BackupDir) {
 
     if (-not $res -or $res.Updates.Count -eq 0) {
         Write-Host "  [已是最新] 微软 Windows Update 当前没有待安装的官方驱动更新！" -ForegroundColor Green
-        Write-Host "  提示：若需更新到芯片原厂最新版（如 Intel/NVIDIA/AMD 官网新版），请返回按 [b] 使用原厂官方通道。" -ForegroundColor Gray
+        Write-Host "  说明：① 网卡/蓝牙/声卡若是老款芯片，原厂可能已是终版（日常正常使用无需折腾）；" -ForegroundColor Gray
+        Write-Host "        ② 显卡若想升级到芯片原厂最新版，请返回按 [b] 打开 Intel / NVIDIA / AMD 官方通道。" -ForegroundColor Gray
         return
     }
 
@@ -316,10 +319,10 @@ function Invoke-DriverCenter($State, [string]$BackupDir) {
         $inv = @(Get-CoreDriverInventory)
         $helpers = @(Get-InstalledDriverHelpers)
         Write-Host "`n================ [D] 官方驱动更新、备份与更新助手卸载中心 ================" -ForegroundColor Cyan
-        Write-Host "  [本机核心硬件驱动状态]" -ForegroundColor Yellow
+        Write-Host "  [本机物理核心硬件驱动状态] (已自动过滤 Windows 内置 2006 通用协议驱动)" -ForegroundColor Yellow
         foreach ($d in $inv) {
-            $col = if ($d.AgeYr -ge 4.0) { 'Red' } elseif ($d.AgeYr -ge 2.0) { 'Yellow' } else { 'Gray' }
-            Write-Host ("    {0,-6} | {1,-10} | {2,-14} | {3} ({4})" -f $d.Category, $d.Status, $d.Date, $d.Device, $d.Version) -ForegroundColor $col
+            $col = if ($d.Category -eq '显卡' -and $d.AgeYr -ge 2.0) { 'Yellow' } else { 'Gray' }
+            Write-Host ("    {0,-6} | {1,-14} | {2,-12} | {3} ({4})" -f $d.Category, $d.Status, $d.Date, $d.Device, $d.Version) -ForegroundColor $col
         }
         if ($helpers.Count -gt 0) {
             Write-Host ("`n  [提示] 检测到 {0} 个可卸载的临时驱动助手/驱动软件（如更新已完成，建议按 [d] 卸除不留后台）：" -f $helpers.Count) -ForegroundColor Yellow

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    WinDoctor v1.2.0 - 自适应 Windows 10/11 智能体检、安全性能优化、官方驱动中心与 C 盘空间搬家工具
+    WinDoctor v1.2.1 - 自适应 Windows 10/11 智能体检、安全性能优化、官方驱动中心与 C 盘空间搬家工具
 .DESCRIPTION
     零依赖、全可逆、无需 AI 辅助，独立适配任意台式机/笔记本/游戏/办公/开发电脑：
     [8 大完整诊断维度]
@@ -20,7 +20,7 @@ param(
     [switch]$Version
 )
 
-$script:AppVersion = '1.2.0'
+$script:AppVersion = '1.2.1'
 if ($Version) {
     Write-Output "WinDoctor v$($script:AppVersion)"
     exit 0

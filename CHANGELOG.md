@@ -3,6 +3,11 @@
 All notable changes to **WinDoctor** will be documented in this file.  
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2027-01-02
+### Fixed
+- **官方驱动中心 `[D]` 彻底过滤 Windows 内置 `2006-06-21` 通用协议驱动与蓝牙配对子服务**：屏蔽 `DriverProviderName = Microsoft` 及 `Bluetooth Device / Object Push / Personal Area Network / Phone Call` 等虚拟子项，只展示真正物理硬件驱动，不再满屏误报“20.5 年较老”红字。
+- **优化驱动状态配色与 `[a]` 无更新说明**：老款无线网卡/蓝牙/声卡的官方终版驱动改标温和的 `稳定版 (X年)`（不再标红），仅显卡超过 2 年温和提示 `可查新版`；微软更新无推送时清晰说明老芯片终版与官网追新区别。
+
 ## [1.2.0] - 2027-01-02
 ### Added
 - **全新 `[D]` 官方驱动更新、装前备份与助手卸载中心 (`src/WinDoctor_Drivers.ps1`)**：
